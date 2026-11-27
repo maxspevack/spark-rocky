@@ -55,8 +55,8 @@ change that moves the pin. The release runbook ([`docs/build/build.md`](docs/bui
 carries this as a cut step.
 
 1. **Fork mirrors are pure and current** (all six; `fork-ahead` MUST be 0 — divergence means a
-   patch snuck in; `fork-behind` > 0 → `gh repo sync maxspevack/<name>`; `dgx-vllm` behind-by-1
-   is its daily-mirror steady state):
+   patch snuck in; `fork-behind` > 0 → `gh repo sync maxspevack/<name>`; `dgx-vllm` gains one or
+   two mirror commits a day, so tens behind at a monthly pass is its steady state):
    ```
    for p in eugr/spark-vllm-docker eugr/llama-benchy spark-arena/sparkrun \
             spark-arena/recipe-registry spark-arena/community-recipe-registry spark-arena/dgx-vllm; do
