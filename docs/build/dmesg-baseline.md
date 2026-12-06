@@ -123,6 +123,21 @@ chatter is a known benign quirk of that class). NVDA8800 resource-claim (intermi
 the EM cpu-capacity lines are known baseline classes, unchanged. Doctor PASS, CUDA PASS, and the serve
 gate (GATE-PASS) all on the same boot.
 
+## 6.18.42-clk → 6.18.66-clk gate (2026-12-06, Rocky 10.2 → 10.3 underneath, driver unchanged)
+
+Two changes, gated one at a time on the metal. Rocky 10.3 went first (2026-12-05, `dnf update` with
+`grub2*` held back, #104) on the unchanged 6.18.42-clk: doctor PASS and serve gate GATE-PASS, against a
+control serve gate GATE-PASS on 10.2 the same day. Then the kernel: census **18** err/crit on
+6.18.66-clk, **identical** to 6.18.42-clk's 18 on the same userspace the same day (EM cpu-capacity ×15,
+the NVDA8800 pair, one empty line). The xhci stream-ring class from the 6.18.42 gate (×3) is absent on
+both: no USB drives are attached. Doctor PASS, CUDA PASS, serve gate GATE-PASS, zero Xid and kdump
+armed, all on the first 6.18.66 boot. The open module 610.57.04 built against 6.18.66 unchanged.
+
+The first boot was a one-shot trial, because the box had no recovery stick: `set default=1` (the
+6.18.42 fallback) in the ESP `grub.cfg` plus `next_entry=0` in the ESP `grubenv`, so a failed boot
+would have returned to 6.18.42 on a power cycle with no console. GRUB cleared `next_entry` as
+designed, and the default moved to 6.18.66 only after the gates passed.
+
 ## Reboot messages (benign)
 
 `watchdog: watchdog0: watchdog did not stop!` on reboot (#49) — **kept deliberately, cosmetic.** `watchdog0`

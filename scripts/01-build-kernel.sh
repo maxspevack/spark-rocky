@@ -46,7 +46,8 @@ echo keepcache=1 >> /etc/dnf/dnf.conf   # packages persist in the mounted /var/c
 echo "[build] installing toolchain..."
 dnf install -y -q gcc make flex bison bc openssl openssl-devel elfutils-libelf-devel elfutils-devel \
   ncurses-devel dwarves perl diffutils xz wget tar gawk findutils rsync which python3 zlib-devel \
-  rpm-build cpio kmod >/dev/null 2>&1   # openssl/rpm-build/cpio/kmod: binrpm-pkg build deps (#59)
+  rpm-build cpio kmod git-core >/dev/null 2>&1   # openssl/rpm-build/cpio/kmod: binrpm-pkg build deps (#59); git-core: the CLK fetch below
+command -v git >/dev/null || { echo "FATAL: git missing in the build container -- the CLK source fetch needs it"; exit 1; }
 stage toolchain-install
 cd /work
 # Kernel SOURCE dispatch (the which-kernel knob). Each source produces a ./linux-$KVER tree.

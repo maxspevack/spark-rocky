@@ -11,6 +11,13 @@ ships (`uname -r`).
 ## [Unreleased]
 
 ### Added
+- **Kernel `6.18.66-clk` on Rocky 10.3 (drift-check 2026-12-05; metal validated 2026-12-06).** CLK pin
+  moved to `ciq-6.18.y` tip `a48cbfc9` (6.18.42 → 6.18.66). The aarch64 config delta is small:
+  `LIVEPATCH` on, `GPU_BUDDY` and `CXL_RAS` added, `DRM_LIB_RANDOM` gone, the FIPS version string moved.
+  Driver stays 610.57.04; its open module builds against 6.18.66 unchanged. Gated on the metal one
+  change at a time (Rocky 10.3, then the kernel): doctor PASS, serve gate GATE-PASS, err/crit census
+  identical to 6.18.42 — `docs/build/dmesg-baseline.md`. The metal's `grub2` is held at the 10.2
+  build (#104).
 - **The tuning shelf: GB10 kernel configs, receipt-bound, auto-distributed (#8, 2026-08-12).**
   `tuning/vllm/` carries the two configs vLLM requests by name on a GB10 Nemotron serve — the
   fused-MoE config (decode keys M=1,2,4,8, each re-race-validated; **+3.5% geomean over the
@@ -105,6 +112,10 @@ ships (`uname -r`).
   `BOOT-GATE: PASS`, no signature.
 
 ### Fixed
+- **The CLK kernel build could not run from 2026-08-06 to 2026-12-06.** The 2026-08-06 change that
+  fetches the CLK source as git objects never installed git in the build container, so `01` died at
+  the fetch (`git: command not found`). No build ran in that window, so nothing shipped broken. `01`
+  now installs `git-core` and fails closed without it; a suite invariant holds both.
 - **The image shipped no time sync (#103, 2026-12-05).** Neither chrony nor systemd-timesyncd was
   installed, so the clock free-ran on the RTC: the metal was 3.8 s off after 45 days of uptime. `04`
   now installs chrony and enables `chronyd` fail-closed, `05` gates the release on both, and
