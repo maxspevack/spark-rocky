@@ -105,6 +105,11 @@ ships (`uname -r`).
   `BOOT-GATE: PASS`, no signature.
 
 ### Fixed
+- **The image shipped no time sync (#103, 2026-12-05).** Neither chrony nor systemd-timesyncd was
+  installed, so the clock free-ran on the RTC: the metal was 3.8 s off after 45 days of uptime. `04`
+  now installs chrony and enables `chronyd` fail-closed, `05` gates the release on both, and
+  `validate.sh` gates the outcome on the booted artifact (a synchronized clock, when a default
+  route exists). The metal got the same fix by hand the same day.
 - **The test suite's exit gate had been fail-open since 2026-08-06.** Thirteen invariants were
   appended *after* the `RESULT` tally and exit line — their FAILs printed, the suite exited 0
   regardless. Repaired 2026-08-10 and sabotage-verified in both directions, and the class is now enforced

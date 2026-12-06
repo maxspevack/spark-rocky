@@ -133,7 +133,7 @@ mount -t tmpfs -o size=20G tmpfs "$MNT"/var/tmp   # dracut scratch in RAM, not t
 cp -fL /etc/resolv.conf "$MNT/etc/resolv.conf"
 chroot "$MNT" /bin/bash <<CHROOT
 set -e
-dnf install -y -q grub2-efi-aa64 grub2-efi-aa64-modules shim-aa64 dracut-network NetworkManager NetworkManager-wifi wpa_supplicant openssh-server zstd iw
+dnf install -y -q grub2-efi-aa64 grub2-efi-aa64-modules shim-aa64 dracut-network NetworkManager NetworkManager-wifi wpa_supplicant openssh-server chrony zstd iw
 command -v zstd >/dev/null || { echo "FATAL: zstd missing in chroot -- dracut would silently fall back to gzip (#44)"; exit 1; }
 command -v iw >/dev/null   || { echo "FATAL: iw missing in chroot -- the doctor powersave check would fail on a good image"; exit 1; }
 # WiFi userspace, fail-closed (#84, 2026-08-03). Base NetworkManager has NO wifi support: the device
@@ -147,6 +147,10 @@ rpm -q NetworkManager-wifi wpa_supplicant >/dev/null || { echo "FATAL: WiFi user
 find /usr/lib64/NetworkManager -name 'libnm-device-plugin-wifi.so' | grep -q . || { echo "FATAL: NM wifi device plugin absent -- wlP9s9 would report 'unavailable' (#84)"; exit 1; }
 echo 'root:rocky' | chpasswd   # DEV-IMAGE default — this box is LAN-only + reinstalled on demand; change before exposing off-LAN
 systemctl enable sshd NetworkManager getty@tty1.service 2>/dev/null || true
+# Time sync, fail-closed (#103, 2026-12-05). The image shipped no NTP client: timedatectl reported
+# "NTP service: n/a" and the metal free-ran on its RTC for 45 days. chrony's stock pool config is enough.
+rpm -q chrony >/dev/null || { echo "FATAL: chrony missing -- the image would ship no time sync (#103)"; exit 1; }
+systemctl enable chronyd.service
 # serial-getty@ttyS0 dropped + console=ttyS0 removed above: /dev/ttyS0 does not exist on the GB10, so
 # it hung boot ~90s waiting for the device. earlycon still gives early-boot serial output; the vended
 # image is monitor-driven.

@@ -157,6 +157,11 @@ if grep -qF 'proof-of-life' scripts/validate.sh; then no "validate.sh still depe
 if grep -qF 'WANT_PG=$([ "$PAGE_SIZE" = 64k ] && echo "CONFIG_ARM64_64K_PAGES=y" || echo "CONFIG_ARM64_4K_PAGES=y")' scripts/05-package-image.sh; then ok "05 derives the page-size gate symbol from the pin"; else no "05 page-size->symbol mapping missing/changed — the fail-closed gate may not match the pin"; fi
 # --- the 64k correctness gate (#65 / NVIDIA open-gpu-kernel-modules#1269) ---
 grep -q 'DRIVER_64K_SAFE=' config/versions.env && ok "versions.env declares DRIVER_64K_SAFE (the 64k gate input)" || no "versions.env: DRIVER_64K_SAFE missing — a 64k pin would ship ungated"
+# --- Time sync (#103). The image shipped no NTP client; the metal free-ran on its RTC for 45 days. ---
+grep -qE '^dnf install .*[[:space:]]chrony[[:space:]]' scripts/04-build-image.sh && ok "04's dnf line installs chrony (#103)" || no "04: chrony not on the dnf install line — the image ships no time sync (#103)"
+grep -qE '^rpm -q chrony .*exit 1' scripts/04-build-image.sh && grep -qE '^systemctl enable chronyd\.service$' scripts/04-build-image.sh && ok "04 fail-closed if chrony is absent, and enables chronyd (#103)" || no "04: no fail-closed chrony guard or chronyd not enabled (#103)"
+grep -qF 'chronyc waitsync' scripts/validate.sh && ok "validate.sh gates a synchronized clock as BEHAVIOR on the booted artifact (#103)" || no "validate.sh does not gate the synchronized clock (#103 — the package is not the outcome)"
+grep -qF 'rpm --root "$MNT" -q chrony' scripts/05-package-image.sh && grep -qF 'multi-user.target.wants/chronyd.service' scripts/05-package-image.sh && ok "05 gates the release on chrony installed + enabled (#103)" || no "05: release gate does not verify chrony installed + enabled (#103)"
 # --- WiFi usable end-to-end (#84). #64 shipped firmware only and validated link-up; four releases
 # carried a radio NM reported 'unavailable'. These invariants make firmware-without-userspace unshippable. ---
 grep -qE '^dnf install .*[[:space:]]NetworkManager-wifi[[:space:]]' scripts/04-build-image.sh && ok "04's dnf line installs NetworkManager-wifi (the NM device plugin)" || no "04: NetworkManager-wifi not on the dnf install line — base NetworkManager has NO wifi support (#84)"

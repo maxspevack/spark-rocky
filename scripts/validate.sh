@@ -112,6 +112,13 @@ NOISE=$(dmesg 2>/dev/null | grep -ciE 'mlx5.*(firmware|insufficient power)|WQ_UN
 chk '[ "${NOISE:-1}" = 0 ]'                      "dmesg clean of the known regressions (mlx5-firmware / WQ_UNBOUND): ${NOISE:-?} hit(s)"
 chk 'systemctl is-active -q nvidia-persistenced' "nvidia-persistenced active (#62 GSP mitigation, baked since #98)"
 chk '[ -c /dev/nvidia-uvm ]'                     "/dev/nvidia-uvm node exists at boot — CDI container launches stat it before any hook; module load alone does not create it (#94 lesson, #98 gate)"
+chk 'systemctl is-active -q chronyd'             "chronyd active (#103 — the image shipped no time sync before it)"
+# The gate is the outcome (a synchronized clock), not the package. Offline boots cannot test it.
+if ip route show default 2>/dev/null | grep -q .; then
+  chk 'chronyc waitsync 30 0 0 2'                "clock synchronized to NTP within 60 s (#103)"
+else
+  echo "  --: no default route — NTP sync not testable offline (#103)"
+fi
 
 sect "6. WiFi radio usable end-to-end (#84 — firmware alone is not WiFi support)"
 # The #64 miss encoded as a test: the gate is that NM can MANAGE the radio and a SCAN returns APs,
