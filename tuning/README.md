@@ -5,11 +5,22 @@ hardware (methodology + evidence: the receipts named in [`TUNING.tsv`](TUNING.ts
 diagnosis chain those receipts cite). sparkrun materializes this directory
 into every consumer's registry checkout (`tuning_subpath` in
 [`.sparkrun/registry.yaml`](../.sparkrun/registry.yaml); sync + sha256 verified on two consumers).
-**The on-serve auto-mount does NOT yet fire for URL-added registries at sparkrun 0.3.1** — the
-registry checkout carries the configs but the serve-time copy to the local tuning cache no-ops
-(observed on a current checkout; tracked in the repo issues). Until that resolves upstream, mount
-the file yourself or set `VLLM_TUNED_CONFIG_FOLDER` at the registry checkout's `tuning/vllm/` —
-both vLLM lookups honor the folder before the bundled defaults.
+**The on-serve auto-mount does NOT fire at sparkrun 0.3.1 or 0.4.2** — the registry checkout
+carries the configs, but `sparkrun run` skips the copy to the local tuning cache for any recipe
+without `mods` (retested 2026-12-06, cause read from the 0.4.2 source:
+[`receipts/tuning-onserve-retest-2026-12-06.txt`](../receipts/tuning-onserve-retest-2026-12-06.txt); #101).
+Until that is fixed upstream, copy the file into `~/.cache/sparkrun/tuning/vllm/` (sparkrun
+mounts an existing cache and exports the variable; verified at 0.4.2 on a Nemotron serve,
+`receipts/moe-config-retest-gen3-2026-12-06.txt`), mount it yourself, or set
+`VLLM_TUNED_CONFIG_FOLDER` at the registry checkout's `tuning/vllm/` — both vLLM lookups honor
+the folder before the bundled defaults.
+
+**The +3.5% is an August-runtime number** (vLLM 0.26.1rc1, triton 3.6). On the gen-3 serving image (vLLM 0.35, triton 3.8) the
+same config measures **+2.2%** geomean over the default at kernel level: still ahead on every
+decode key, but under the +3% this shelf's ship rule asked for, because the default heuristic
+got faster there (`receipts/moe-config-retest-gen3-2026-12-06.txt`, with a control leg that
+reproduces +3.6% on the August image the same day). The file stays on the shelf bound to its
+August receipt; whether it is re-tuned for the new runtime or retired is an open call (#8).
 
 Added the registry before the shelf existed? As of sparkrun 0.3.1, `registry add` materializes
 manifest fields once and `registry update` never re-reads them — `sparkrun registry remove

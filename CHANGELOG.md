@@ -11,6 +11,27 @@ ships (`uname -r`).
 ## [Unreleased]
 
 ### Added
+- **Serving generation 3: dgx-vllm mirror tag `2026120501` (adopted 2026-12-06, #102).** vLLM
+  0.35.0rc1.dev58, FlashInfer 0.7.6, torch 2.14.0, triton 3.8.0, transformers 5.24.1; digest
+  `sha256:a7d15d04…eda45`, pinned in `config/serving-images.env` with the gen-2 coordinates kept on
+  record. Validated on the 0.8B lane: serve gate GATE-PASS, then the 104-cell matrix at median
+  1.07–1.08× gen 2 measured the same day (prefill about +14%, decode about +2%; the two gen-2 runs
+  agree to 0.2%) and 1.08× the published entry — `receipts/reproduce-Qwen3.5-0.8B-gen3-2026-12-06.txt`,
+  recipe `recipes/qwen3.5-0.8b-arena-2026120501.yaml`. The promoted recipes still name the gen-2
+  tag; each moves with its own receipt. Known delta: vLLM now sizes an extensible KV cache after
+  warmup, and Nemotron under the promoted recipe got 10–12 GiB where gen 2 gave 18.8 GiB.
+- **Driver-branch crossing A/B, the #83 runbook's step 0 (2026-12-06).** The orphan tripwire fired
+  on the 610 branch (no release since 2026-08-03). Same box, kernel, serving image, recipe and
+  matrix, driver the only variable: 595.112.13 (production branch) at median 0.998–1.001× of
+  610.57.04, 620.85.02 (LTS branch) at 0.989×, against a noise floor of 0.2% between two 610 runs —
+  `receipts/reproduce-Qwen3.5-0.8B-driver-AB-610-vs-620-vs-595-2026-12-06.txt`. The #1269 guard is
+  unchanged on every candidate. This entry is the measurement; the pin move has its own entry.
+- **The GB10 fused-MoE config, retested on gen 3 (2026-12-06, #8).** At kernel level the shelf
+  config is worth +2.2% geomean over the default on vLLM 0.35 / triton 3.8, under the +3% ship
+  rule; a control leg on the August image reproduces +3.6% the same day, so the runtime moved, not
+  the box. vLLM 0.35 still requests the file by the same name, warns without it, and reads it from
+  `VLLM_TUNED_CONFIG_FOLDER` — `receipts/moe-config-retest-gen3-2026-12-06.txt`. The file stays on
+  the shelf, bound to its August receipt; `tuning/README.md` carries the caveat.
 - **Kernel `6.18.66-clk` on Rocky 10.3 (drift-check 2026-12-05; metal validated 2026-12-06).** CLK pin
   moved to `ciq-6.18.y` tip `a48cbfc9` (6.18.42 → 6.18.66). The aarch64 config delta is small:
   `LIVEPATCH` on, `GPU_BUDDY` and `CXL_RAS` added, `DRM_LIB_RANDOM` gone, the FIPS version string moved.
@@ -19,12 +40,18 @@ ships (`uname -r`).
   identical to 6.18.42 — `docs/build/dmesg-baseline.md`. The metal's `grub2` is held at the 10.2
   build (#104).
 - **The tuning shelf: GB10 kernel configs, receipt-bound, auto-distributed (#8, 2026-08-12).**
-  `tuning/vllm/` carries the two configs vLLM requests by name on a GB10 Nemotron serve — the
-  fused-MoE config (decode keys M=1,2,4,8, each re-race-validated; **+3.5% geomean over the
-  default heuristic at kernel level**, receipt `moe-config-kernel-AB-2026-08-12.txt`) and the
-  Mamba `selective_state_update` config (13 keys, graph-free regeneration). `registry.yaml`
-  declares `tuning_subpath`, so sparkrun syncs the shelf on every `@spark-rocky` serve (registries added before this entry: re-add once — see `tuning/README.md`) and mounts
-  it via `VLLM_TUNED_CONFIG_FOLDER` (both vLLM lookups honor it). Admission mirrors PROMOTIONS:
+  `tuning/vllm/` carries the fused-MoE config vLLM requests by name on a GB10 Nemotron serve
+  (decode keys M=1,2,4,8, each re-race-validated; **+3.5% geomean over the default heuristic at
+  kernel level**, receipt `moe-config-kernel-AB-2026-08-12.txt`). The Mamba
+  `selective_state_update` config (13 keys, graph-free regeneration) was generated the same day
+  and is held off the shelf pending its own kernel-level A/B (`tuning/README.md`). `registry.yaml`
+  declares `tuning_subpath`, so sparkrun delivers the shelf to every consumer's registry checkout
+  (registries added before this entry: re-add once — see `tuning/README.md`). It does **not** reach
+  a Nemotron serve: at 0.3.1 and at 0.4.2 `sparkrun run` skips the copy to the local tuning cache
+  for a recipe without `mods`, so nothing sets `VLLM_TUNED_CONFIG_FOLDER`; a recipe with `mods`
+  gets the cache, the mount and the variable (#101; receipts `tuning-onserve-gap-2026-08-12.txt`
+  and `tuning-onserve-retest-2026-12-06.txt`, the second with the cause and both controls).
+  Admission mirrors PROMOTIONS:
   `tuning/TUNING.tsv` byte-binds every config to a committed receipt, CI-enforced both directions
   (`ledger_check` name-glob parameterized for it). The stock tuner cannot produce these configs
   on unified memory at this shape — the methodology and the four findings behind it are receipted
@@ -44,6 +71,13 @@ ships (`uname -r`).
   no trust grant, by-name resolution, serve to health 200, one real completion on the pinned
   runtime, clean teardown (#95, `receipts/registry-serve-nemotron-3-super-nvfp4-mtp-2026-08-10.txt`). A weekly CI
   cron keeps the ledger byte-checks running on a dormant repo.
+- **sparkrun pin 0.3.1 → 0.4.2 (2026-12-06, #102).** Tag `v0.4.2` (593e3920), installed from PyPI;
+  our #233 and #234 are in its ancestry. The registry gate (`registry add` from the public URL,
+  `show` by name) passes from a clean home at both versions, and a real serve of the 120B recipe
+  came ready under 0.4.2's own readiness wait (966 s cold). 0.4.x adds per-registry trust, and a
+  registry added by URL starts untrusted: the 120B recipe (no hooks, no mods) served without a
+  prompt, and the promoted 0.8B recipe (it has `mods`) served under `--trust` (HTTP-ready in
+  264 s). Whether 0.4.2 applied that recipe's mod was not checked.
 - **`scripts/install-sparkrun.sh` — the pinned harness install, verified end to end (#92, 2026-08-10).**
   One command from a bare host to the pinned sparkrun (`SPARKRUN_VERSION`, env-sourced from
   `config/serving-images.env` — no version literal in code, CI-enforced), self-verifying the

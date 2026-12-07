@@ -1,0 +1,82 @@
+=== GB10 fused-MoE config, retested on the gen-3 candidate image (2026-12-06, #8) ===
+Question: does the tuned config (tuning/vllm/E=512,N=2688,device_name=NVIDIA_GB10.json, sha256
+3f5cfbef...588f) still earn the August ship rule on the current runtime?
+Verdict: NO at the kernel level. The tuned keys still beat the default on every key, but the
+geometric mean fell from +3.5% to +2.2%, under the +3% the rule requires (condition 1,
+moe-config-kernel-AB-2026-08-12.txt).
+
+KERNEL-LEVEL A/B (benchmark_moe eval mode, graph-free build, num_iters=100, CUDA-event timing,
+Nemotron shape E=512,N=2688, order A B A B on one boot; A = no config, B = the shelf config via
+VLLM_TUNED_CONFIG_FOLDER)
+
+  Candidate: ghcr.io/spark-arena/dgx-vllm-eugr-nightly:2026120501 (vLLM 0.35.0rc1.dev58,
+  triton 3.8.0, torch 2.14.0). Script: vllm-project/vllm benchmarks/kernels/benchmark_moe.py at
+  bf6bad07 (2026-12-02) with the August eager-timing patch (18 changed lines).
+    M | default (us), two runs | tuned (us), two runs  | speedup
+    1 |   5755.95 /  5766.30   |   5603.28 /  5604.00  |  +2.81%
+    2 |  11210.81 / 11219.84   |  11035.78 / 11037.74  |  +1.62%
+    4 |  21381.45 / 21410.49   |  20966.13 / 20984.66  |  +2.01%
+    8 |  39298.72 / 39366.42   |  38402.56 / 38404.08  |  +2.42%
+    geometric mean: +2.21%
+
+  Control: ghcr.io/spark-arena/dgx-vllm-eugr-nightly:latest as pulled in August (image id
+  beef3c5229cb, the vLLM the August receipt and vllm#52192 name), with the August graph-free
+  script (/root/bm_ng.py on the box), the same day, its own clean boot.
+    M | default (us), two runs | tuned (us), two runs  | speedup   | 2026-08-12
+    1 |   5763.74 /  5768.29   |   5605.72 /  5607.62  |  +2.84%   |  +2.77%
+    2 |  11454.65 / 11460.65   |  11037.06 / 11038.99  |  +3.80%   |  +3.70%
+    4 |  22832.11 / 22866.44   |  21710.50 / 21723.46  |  +5.21%   |  +5.20%
+    8 |  39337.09 / 39369.25   |  38399.51 / 38413.85  |  +2.46%   |  +2.34%
+    geometric mean: +3.58%  (2026-08-12: +3.50%)
+  The control reproduces August on today's kernel (6.18.66-clk) and OS (Rocky 10.3), so the
+  change is the runtime's, not the box's or the harness's.
+
+  WHERE THE EDGE WENT: the default heuristic got faster on the new runtime at M=2 (11455 ->
+  11211 us) and M=4 (22832 -> 21381 us) while choosing the same config as in August
+  ({M16,N64,K128,stages 4}). The tuned keys are unchanged at M=1, 2 and 8 and faster at M=4
+  (21710 -> 20966 us).
+
+LOOKUP, AS OBSERVED ON vLLM 0.35
+  Leg A logs, verbatim: "Using default MoE config. Performance might be sub-optimal! Config file
+  not found at .../fused_moe/configs/E=512,N=2688,device_name=NVIDIA_GB10.json". The image ships
+  two GB10 fused-MoE configs (E=256,N=512 and E=512,N=512, both fp8_w8a8); neither is this shape.
+  Leg B: no warning, and the four configs the benchmark printed are the shelf file's entries for
+  M=1, 2, 4, 8. The config is requested under the same name and consumed from
+  VLLM_TUNED_CONFIG_FOLDER.
+
+CONTROLLED
+  Box: single GB10, Rocky 10.3, kernel 6.18.66-clk (4k), driver 610.57.04. Each image on its own
+  clean boot (2 GiB in use at start), one container at a time, 0 Xid lines. GPU 60-61C max, 52-53C
+  mean on both boots. Run-to-run spread inside a boot: under 0.2% on every key.
+
+LIMITS
+  - Kernel level only, decode keys only, as in August. The pinned rows (M=16..4096) were not
+    re-checked against the new runtime's default choices.
+  - The candidate's vLLM is eugr's nightly build (hash df2accab, not an upstream commit); the
+    benchmark script comes from upstream at bf6bad07. A different upstream commit could differ.
+  - The config was tuned under triton 3.6. A re-tune under 3.8 might recover the margin; none
+    was attempted (the M=8 scan alone ran about four hours in August).
+
+SERVE LEVEL, the same image (sparkrun 0.4.2, the promoted Nemotron recipe with only its
+container: line moved to 2026120501; each leg from its own clean boot)
+  Stock (no tuning cache): served; HTTP-ready 584 s; a 24-token completion returned; 0 Xid.
+    vLLM logs "Using default MoE config. Performance might be sub-optimal! Config file not found
+    at .../E=512,N=2688,device_name=NVIDIA_GB10.json" (fused_moe.py:1350), and the same class of
+    warning for the Mamba SSU config (headdim=64,dstate=128,device_name=NVIDIA_GB10,
+    cache_dtype=float32.json).
+  Tuned (the shelf file copied by hand into ~/.cache/sparkrun/tuning/vllm/ before launch):
+    sparkrun mounted the cache at /tuning/vllm and set VLLM_TUNED_CONFIG_FOLDER there, and vLLM
+    logged "Using configuration from /tuning/vllm/E=512,N=2688,device_name=NVIDIA_GB10.json for
+    MoE layer." No default-MoE warning. HTTP-ready 222 s; the same completion; 0 Xid. The Mamba
+    warning now lists /tuning/vllm first among the paths it searched.
+  This closes the limit left open in tuning-onserve-retest-2026-12-06.txt: a tuning cache that
+  exists IS mounted and read for a recipe without `mods`; only the copy into the cache is
+  skipped (#101). No throughput was measured on either leg, and the two ready times are not
+  comparable: the stock leg was this image's first Nemotron serve, with a cold compile cache.
+  Every flag and env var of the promoted recipe was accepted by vLLM 0.35 unchanged.
+  One behavior change: under the same recipe (gpu_memory_utilization 0.88) the runtime sized
+  the KV cache at 9.98 GiB (783,582 tokens) on the stock leg and 11.87 GiB (931,750 tokens) on
+  the tuned leg; the gen-2 image the same morning gave 18.79 GiB (1,889,621 tokens).
+
+Raw: transcripts and per-leg logs in /root/gen3/moe-ab-latest/ and /root/gen3/moe-ab-2026120501/
+on the box.
