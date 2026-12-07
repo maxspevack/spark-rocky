@@ -40,6 +40,10 @@ chk 'rpm -q kernel >/dev/null 2>&1' "kernel present in the rpm database (#59)"
 KMODPKG="kmod-nvidia-open-$(uname -r | tr - _)"
 chk 'rpm -q "$KMODPKG" >/dev/null 2>&1' "open kernel modules rpm-owned ($KMODPKG, #77)"
 chk 'rpm -q nvidia-driver-userspace >/dev/null 2>&1' "driver userspace rpm-owned (nvidia-driver-userspace, #77)"
+# Owned is not enough: the record must be for THIS driver (the metal carried a 610.43.03 record
+# over 610.57.04 files, Aug-Dec 2026, and this line passed the whole time).
+USV=$(rpm -q --qf '%{VERSION}' nvidia-driver-userspace 2>/dev/null)
+chk '[ -n "$DRV" ] && [ "$USV" = "$DRV" ]' "driver userspace rpm is the running driver's (rpm ${USV:-none}, module ${DRV:-none})"
 [ -z "$EXP_D" ] || chk '[ "$DRV" = "$EXP_D" ]' "running driver matches the built driver ($EXP_D)"
 if [ -n "$EXP_PG" ]; then
   case "$EXP_PG" in 64k) WANT_PG=65536;; 4k) WANT_PG=4096;; *) WANT_PG="";; esac
@@ -112,6 +116,12 @@ NOISE=$(dmesg 2>/dev/null | grep -ciE 'mlx5.*(firmware|insufficient power)|WQ_UN
 chk '[ "${NOISE:-1}" = 0 ]'                      "dmesg clean of the known regressions (mlx5-firmware / WQ_UNBOUND): ${NOISE:-?} hit(s)"
 chk 'systemctl is-active -q nvidia-persistenced' "nvidia-persistenced active (#62 GSP mitigation, baked since #98)"
 chk '[ -c /dev/nvidia-uvm ]'                     "/dev/nvidia-uvm node exists at boot — CDI container launches stat it before any hook; module load alone does not create it (#94 lesson, #98 gate)"
+# A static CDI spec pins every driver library by full version. One left from the previous driver
+# breaks GPU container launches (2026-08-06), and upgrade-metal cannot regenerate it before the
+# reboot (2026-12-06), so the gate is here: a spec that exists must name the running driver.
+if [ -f /etc/cdi/nvidia.yaml ]; then
+  chk '[ -n "$DRV" ] && grep -qF ".so.$DRV" /etc/cdi/nvidia.yaml' "CDI spec names the running driver (${DRV:-?}) — if not: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml"
+fi
 chk 'systemctl is-active -q chronyd'             "chronyd active (#103 — the image shipped no time sync before it)"
 # The gate is the outcome (a synchronized clock), not the package. Offline boots cannot test it.
 if ip route show default 2>/dev/null | grep -q .; then

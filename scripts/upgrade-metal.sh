@@ -56,6 +56,12 @@ VM=$(modinfo -F vermagic "$KO_SRC" 2>/dev/null | awk '{print $1}')
 [ "$VM" = "$KVER" ]       || { echo "FATAL: open .ko vermagic '$VM' != $KVER"; exit 1; }
 BUILT_DRV=$(modinfo -F version "$KO_SRC" 2>/dev/null)
 [ "$BUILT_DRV" = "$DRIVER_VER" ] || { echo "FATAL: built .ko is driver '$BUILT_DRV' but versions.env pins $DRIVER_VER — stale build tree; rerun 01-04"; exit 1; }
+# A driver bump also needs 02c's userspace rpm for this exact driver (it is laid over the .run
+# install below so the rpm database stays truthful). Checked HERE, before anything is changed.
+if [ "$DCH" = 1 ]; then
+  [ -n "${USRPM:-}" ] && [ -f "$W/$USRPM" ] || { echo "FATAL: userspace rpm ${USRPM:-UNSET} missing in $W — rerun 02c"; exit 1; }
+  [ "$(rpm -qp --qf '%{VERSION}' "$W/$USRPM" 2>/dev/null)" = "$DRIVER_VER" ] || { echo "FATAL: $USRPM is not driver $DRIVER_VER — stale build tree; rerun 02-02c"; exit 1; }
+fi
 command -v zstd >/dev/null || { echo "FATAL: zstd missing (initramfs would silently fall back to gzip)"; exit 1; }
 [ -f "$GRUBCFG" ]         || { echo "FATAL: $GRUBCFG not found — is this the spark-rocky metal?"; exit 1; }
 
@@ -128,20 +134,44 @@ if [ "$DCH" = 1 ]; then
   sh "$RUN" --no-kernel-modules --no-questions --ui=none --no-x-check --no-nouveau-check --no-install-libglvnd 2>&1 | tail -2
   [ -d "/lib/firmware/nvidia/$DRIVER_VER" ]  || { echo "FATAL: no /lib/firmware/nvidia/$DRIVER_VER after the userspace install (GSP firmware missing)"; exit 1; }
   [ -e "/usr/lib64/libcuda.so.$DRIVER_VER" ] || { echo "FATAL: libcuda.so.$DRIVER_VER not installed"; exit 1; }
+  # The .run has just rewritten files the rpm database still attributes to the previous
+  # nvidia-driver-userspace. Lay 02c's rpm (the same .run's payload) over them, as 02c does in the
+  # image, so rpm -q and rpm -V describe what is on disk (#77). Until 2026-12-06 this step did not
+  # exist and the metal carried a 610.43.03 record over 610.57.04 files for four months.
+  USNEVRA=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$W/$USRPM")
+  USOP=install; rpm -q "$USNEVRA" >/dev/null 2>&1 && USOP=reinstall
+  dnf -y -q --nogpgcheck --setopt=tsflags=noscripts "$USOP" "$W/$USRPM" \
+    || { echo "FATAL: dnf $USOP of $USRPM failed"; exit 1; }
+  ldconfig
+  [ -e "/usr/lib64/libcuda.so.$DRIVER_VER" ] || { echo "FATAL: libcuda.so.$DRIVER_VER gone after the rpm overlay"; exit 1; }
+  echo "  driver userspace rpm-owned: $USNEVRA"
   # Regenerate the CDI spec. It pins EVERY driver library by full version, so a
   # bump leaves it pointing at the previous driver and EVERY GPU container dies
   # with "failed to fulfil mount request: open /usr/lib64/libEGL_nvidia.so.<old>:
   # no such file or directory". Found on the metal 2026-08-06: the 08-05 bump to
   # 610.57.04 left 94 references to 610.43.03 and the box could not run a single
   # GPU container for a day -- nothing noticed, because nothing tried.
-  if command -v nvidia-ctk >/dev/null; then
+  #
+  # It cannot be regenerated HERE on a real bump: nvidia-ctk reads the driver through NVML, and
+  # NVML refuses while the LOADED module is still the previous driver ("Driver/library version
+  # mismatch") -- which is every bump, until the reboot. This step used to run unconditionally
+  # and fatally; the first bump after it was added (2026-12-06, 610.57.04 -> 620.85.02) died
+  # right here, after the userspace swap and before the initramfs rebuild, and the dispatch
+  # above then refused a re-run. So: regenerate only when the loaded module already matches,
+  # otherwise defer to after the reboot. The doctor (validate.sh) fails on a spec that does not
+  # name the running driver, so the deferred step cannot be forgotten quietly.
+  LOADED_DRV=$(cat /sys/module/nvidia/version 2>/dev/null || true)
+  if ! command -v nvidia-ctk >/dev/null; then
+    echo "WARN: nvidia-ctk absent — /etc/cdi/nvidia.yaml still pins the OLD driver; GPU containers will fail"
+  elif [ "$LOADED_DRV" = "$DRIVER_VER" ]; then
     nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >/dev/null 2>&1 \
       || { echo "FATAL: nvidia-ctk cdi generate failed — GPU containers would break"; exit 1; }
     grep -q "$DRIVER_VER" /etc/cdi/nvidia.yaml \
       || { echo "FATAL: regenerated CDI spec does not reference $DRIVER_VER"; exit 1; }
     echo "  CDI spec regenerated for $DRIVER_VER"
   else
-    echo "WARN: nvidia-ctk absent — /etc/cdi/nvidia.yaml still pins the OLD driver; GPU containers will fail"
+    CDI_DEFERRED=1
+    echo "  CDI spec NOT regenerated yet: the loaded module is ${LOADED_DRV:-none}, userspace is now $DRIVER_VER (see the last lines of this run)"
   fi
 fi
 
@@ -201,4 +231,7 @@ if [ "$KCH" = 1 ]; then
 else
   echo "UPGRADE-METAL-OK: driver ${DRV_INSTALLED:-none} -> $DRIVER_VER on kernel $KVER (GRUB untouched)."
   echo "Reboot to load the new driver. Rollback: restore $BK/*.ko + depmod, reinstall the $DRV_INSTALLED .run userspace, rebuild the initramfs, reboot."
+fi
+if [ "${CDI_DEFERRED:-0}" = 1 ]; then
+  echo "AFTER THE REBOOT: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml   (then validate.sh, which fails until the spec names $DRIVER_VER)"
 fi

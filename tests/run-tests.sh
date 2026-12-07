@@ -208,6 +208,15 @@ if grep -qF 'thermal_slowdown' scripts/templog.sh; then ok "templog captures the
 if [ -f scripts/check-throttle.sh ] && grep -qF 'THROTTLED' scripts/check-throttle.sh; then ok "check-throttle.sh present + fails closed on a throttled run (#43)"; else no "check-throttle.sh missing or not fail-closed (#43)"; fi
 if grep -qF 'check-throttle.sh' scripts/run-benchmark-matrix.sh; then ok "run-benchmark-matrix consumes the throttle check (#43, composes with #42)"; else no "run-benchmark-matrix does not call check-throttle (#43)"; fi
 if grep -qF 'check-throttle.sh' scripts/04-build-image.sh; then ok "04 bakes check-throttle.sh into the image (#43)"; else no "04 does not bake check-throttle.sh (#43)"; fi
+# 620-series drivers report gpu_temp_c with decimals (found 2026-12-06: the readout printed "max temp=NAC").
+TLG=$(mktemp); printf 'ts,gpu_temp_c,gpu_tlimit_c,gpu_power_w,mem_used_g,hottest_zone_c,thermal_slowdown\n07:14:00,41.44,54,11.11,101,44,ok\n07:14:05,83.07,12,60.00,101,70,ok\n' > "$TLG"
+if bash scripts/check-throttle.sh "$TLG" | grep -qF 'max temp=83.07C'; then ok "check-throttle reads decimal GPU temperatures (620-series drivers)"; else no "check-throttle drops decimal GPU temperatures — max temp reads NA on a 620-series driver"; fi; rm -f "$TLG"
+# Driver bump on the metal (2026-12-06, 610.57.04 -> 620.85.02): nvidia-ctk cannot regenerate the CDI spec before
+# the reboot (NVML refuses across a module/userspace mismatch), and a fatal attempt stranded the run before the
+# initramfs rebuild. The regen is deferred and the doctor is the gate; the userspace rpm is laid over the .run.
+if grep -qF 'LOADED_DRV=$(cat /sys/module/nvidia/version' scripts/upgrade-metal.sh && grep -qF 'CDI_DEFERRED=1' scripts/upgrade-metal.sh && grep -qF 'AFTER THE REBOOT: nvidia-ctk cdi generate' scripts/upgrade-metal.sh; then ok "upgrade-metal defers the CDI regen while the loaded module is the previous driver, and says so"; else no "upgrade-metal regenerates the CDI spec against a mismatched loaded module — the driver-bump path dies mid-run"; fi
+if grep -qF 'CDI spec names the running driver' scripts/validate.sh; then ok "doctor fails on a static CDI spec that does not name the running driver"; else no "doctor does not gate the CDI spec — a deferred regen can be forgotten silently"; fi
+if grep -qF '"$USOP" "$W/$USRPM"' scripts/upgrade-metal.sh && grep -qF "driver userspace rpm is the running driver's" scripts/validate.sh; then ok "upgrade-metal lays the userspace rpm over the .run install; doctor gates its version (#77)"; else no "driver userspace rpm record can go stale on a metal driver bump (#77)"; fi
 # Install-to-metal paths (#34): a NON-destructive in-place upgrade + a typed-confirm-guarded wipe; the wiper is NOT baked into the image.
 if [ -f scripts/upgrade-metal.sh ] && ! grep -qE 'wipefs|mklabel|mkfs\.' scripts/upgrade-metal.sh; then ok "upgrade-metal.sh present + non-destructive (no wipe/format, #34)"; else no "upgrade-metal.sh missing or it wipes/formats (#34)"; fi
 # upgrade-metal dispatches on what differs — kernel, driver-only, or refuses when both are current.
