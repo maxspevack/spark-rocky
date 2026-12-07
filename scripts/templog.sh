@@ -18,7 +18,7 @@ while true; do
   gt=${gt// /}; gp=${gp// /}; hw=${hw# }; sw=${sw# }
   thr=ok; { [ "$hw" = Active ] || [ "$sw" = Active ]; } && thr=THROTTLE
   # T.Limit headroom (degrees to throttle; 0 == throttling) — forensic proximity alongside the reason flag.
-  tl=$(nvidia-smi -q -d TEMPERATURE 2>/dev/null | awk -F: '/GPU Current T.Limit Temp/{gsub(/[^0-9-]/,"",$2); print $2; exit}')
+  tl=$(nvidia-smi -q -d TEMPERATURE 2>/dev/null | awk -F: '/GPU Current T.Limit Temp/{gsub(/[^0-9.-]/,"",$2); print $2; exit}')
   m=$(free -g | awk '/^Mem:/{print $3}')
   z=$(awk '{print int($1/1000)}' /sys/class/thermal/thermal_zone*/temp 2>/dev/null | sort -rn | head -1)
   echo "$(date +%H:%M:%S),${gt:-NA},${tl:-NA},${gp:-NA},${m:-NA},${z:-NA},${thr}" >> "$OUT"

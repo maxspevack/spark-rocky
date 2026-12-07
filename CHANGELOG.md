@@ -27,6 +27,13 @@ ships (`uname -r`).
   header guard #1269 describes is unchanged and no longer used to split. Nothing ships 64k:
   `DRIVER_64K_SAFE` and `PAGE_SIZE` are untouched, and admission is its own change. Same receipt;
   `docs/build/platform-deltas.md` carries a dated status note.
+- **The ≥4 GiB reproducer is in the repo, and the doctor has a detector for the class (#65).**
+  `scripts/bigalloc2.cu` and `scripts/bigalloc-trial.sh` (builds it, gates on a 1 GiB health
+  check, prints one identifying line per trial and any kernel-log line the trial caused).
+  `validate.sh` gains a device-memory check, one 5 GiB `cudaMalloc` written end to end. On a
+  driver built with the defect, the doctor's 8 GiB managed-memory check passed and the new check
+  faulted in GiB 3: the managed check had been described as the detector since July and never
+  was one.
 - **Serving generation 3: dgx-vllm mirror tag `2026120501` (adopted 2026-12-06, #102).** vLLM
   0.35.0rc1.dev58, FlashInfer 0.7.6, torch 2.14.0, triton 3.8.0, transformers 5.24.1; digest
   `sha256:a7d15d04…eda45`, pinned in `config/serving-images.env` with the gen-2 coordinates kept on
@@ -117,7 +124,7 @@ ships (`uname -r`).
   GSP-crash case file).
 - **Driver-bump hardening in `upgrade-metal.sh` (2026-08-06):** the CDI spec regenerates on every driver bump
   (a stale `/etc/cdi/nvidia.yaml` pinned to the old driver breaks every GPU container —
-  hardware-proven 2026-08-06), and the drift sensor is branch-aware (`DRIVER_BRANCH`-scoped
+  hardware-proven 2026-08-06; the regeneration step was removed 2026-12-06, see Fixed), and the drift sensor is branch-aware (`DRIVER_BRANCH`-scoped
   matching plus the #83 orphan tripwire).
 - **`docs/benchmark/` rewritten by reader question (#96, 2026-08-10):** router + fast path / proof /
   reproduce / ledger, with the consumption path (the registry) visible from the benchmark story.
@@ -165,22 +172,44 @@ ships (`uname -r`).
 
 ### Fixed
 - **`upgrade-metal.sh` died on a driver bump (found 2026-12-06, the first since the step was added
-  on 2026-08-06).** It regenerated the CDI spec before the reboot; `nvidia-ctk` needs NVML, and
-  NVML refuses while the loaded module is the previous driver. The run stopped after the
-  userspace swap and before the initramfs rebuild. The regen is now deferred until the loaded
-  module matches, the script prints the post-reboot command, and the doctor fails on a static CDI
-  spec that does not name the running driver. Proven on the box by rolling back to 610.57.04 and
-  letting the fixed script do the bump: UPGRADE-METAL-OK, doctor FAIL on that one line until the
-  regen, then PASS.
+  on 2026-08-06).** It regenerated the static CDI spec before the reboot; `nvidia-ctk` needs NVML,
+  and NVML refuses while the loaded module is the previous driver. The run stopped after the
+  userspace swap and before the initramfs rebuild. The step is gone rather than moved:
+  nvidia-container-toolkit 1.20.2 writes `/run/cdi/nvidia.yaml` at every module load, which makes
+  a static `/etc/cdi/nvidia.yaml` redundant and the only copy that can go stale. The static spec
+  was removed from the metal, and every GPU launch since ran on the generated one: nine boots,
+  two kernels, two drivers. The doctor now requires at least one spec and fails on any spec that
+  does not name the running driver.
+- **`upgrade-metal.sh`: an interrupted or failed run no longer leaves the metal in between
+  (2026-12-06).** Four repairs, proven together by a round trip on the metal through the script
+  itself (620.85.02 → 610.57.04 → 620.85.02: `UPGRADE-METAL-OK` both ways, doctor PASS and
+  `rpm -V` clean after each reboot). The dispatch decides "driver change" from three witnesses,
+  the userspace library on disk, the userspace rpm record and the `.ko` on disk, so a
+  half-finished bump is finished by a re-run; before, the library alone decided and the re-run
+  was refused as "nothing to upgrade". The
+  kernel, kmod and userspace rpms go through one function (install, reinstall of an identical
+  build, or downgrade on a rollback, with every repository disabled) that checks the record
+  afterwards, and the kmod step checks that the `.ko` now on disk is the pinned version. The
+  initramfs is built beside the old one, checked (size, zstd magic, the pinned driver's GSP
+  firmware inside) and only then moved into place, the old one kept as `.prev`; before, dracut
+  wrote over the only copy. A page-size change at an unchanged kernel release is refused: the
+  two builds share a release string.
 - **The metal's driver-userspace rpm record went stale on every driver bump (#77).**
   `upgrade-metal.sh` installed userspace with the `.run` and left the previous
   `nvidia-driver-userspace` record in place; the metal carried a 610.43.03 record over 610.57.04
   files from August to December 2026 while the doctor's "rpm-owned" check passed. The script now
   lays 02c's rpm over the `.run` install (checked before anything is changed), and the doctor
   compares the rpm's version with the running driver.
+- **The doctor reported the driver from the file on disk, and its exit status said nothing.**
+  It read the version with `modinfo`, which answers from the `.ko` whether or not it is loaded;
+  it now reads the loaded module. It now exits non-zero on a FAIL, so `validate.sh && next` stops.
 - **`check-throttle.sh` dropped decimal GPU temperatures.** 620-series drivers report them
   (`41.44`), and the summary printed `max temp=NAC`. The verdict was unaffected; it reads
-  slowdown and T.Limit. Suite test added.
+  slowdown and T.Limit. Suite test added. The same day `templog.sh` and the check's T.Limit
+  parser were found to do the same to a decimal T.Limit; both now keep the dot.
+- **A stale build tree of the other page size passed the build-environment gate.** The gate
+  compared kernel release strings, and a 4k and a 64k build have the same one. It now reads the
+  page-size symbol from the built config, and `05` reads it from the config inside the image.
 - **The CLK kernel build could not run from 2026-08-06 to 2026-12-06.** The 2026-08-06 change that
   fetches the CLK source as git objects never installed git in the build container, so `01` died at
   the fetch (`git: command not found`). No build ran in that window, so nothing shipped broken. `01`

@@ -7,10 +7,17 @@
 #                                      running kernel; GRUB default flips, the running kernel stays as a labeled
 #                                      fallback. No wipe; the install's data / docker / authorized_keys untouched.
 #   DRIVER-only bump (KVER == running, swap the open .ko set in /lib/modules/$KVER/extra + depmod, install the
-#     DRIVER_VER != installed)         matched .run userspace (sha256-gated against DRIVER_SHA256), rebuild the
-#                                      initramfs (it carries nvidia). GRUB untouched — same kernel. The replaced
-#                                      .ko set is staged under /root/driver-rollback-<old-ver>/ first.
+#     DRIVER_VER != installed)         matched .run userspace (sha256-gated against DRIVER_SHA256) with 02c's rpm
+#                                      laid over it, rebuild the initramfs beside the live one and swap it in
+#                                      (it carries nvidia). GRUB untouched — same kernel. The replaced .ko set is
+#                                      staged under /root/driver-rollback-<old-ver>/ first. "Installed" is read
+#                                      from libcuda, the userspace rpm AND the .ko, so a run that died part-way
+#                                      is a driver change and a re-run finishes it.
 #   both current                       refuse — nothing to upgrade.
+#   PAGE SIZE differs, same release    refuse. A 4k and a 64k build of one kernel version share one
+#                                      release string, so one NEVRA, one /lib/modules path and one
+#                                      vmlinuz name: replacing in place would leave no fallback of the
+#                                      same version. Page size crosses by image, or at a kernel bump.
 # A KERNEL bump also syncs the driver userspace when it differs (the copied modules tree already carries the
 # new .ko; userspace must move with it — NVIDIA kernel module and userspace are a matched pair).
 #
@@ -44,11 +51,26 @@ CMDLINE="ro rootwait quiet loglevel=3 nvidia-drm.modeset=0 fbcon=nodefer iommu.p
 # ---- dispatch: what actually differs? ----
 # Installed driver userspace = the libcuda.so.1 symlink target (on-disk truth; needs no loaded GPU driver).
 DRV_INSTALLED=$(basename "$(readlink -f /usr/lib64/libcuda.so.1 2>/dev/null)" 2>/dev/null | sed 's/^libcuda\.so\.//')
+# The driver is on disk in three places (the .run's libraries, the userspace rpm record, the .ko for
+# this kernel). A run that dies between them leaves them disagreeing, and libcuda alone already names
+# the new driver by then -- so ANY of the three off the pin is a driver change, and a re-run converges
+# instead of answering "nothing to upgrade" over a half-installed driver.
+US_RPM=$(rpm -q --qf '%{VERSION}' nvidia-driver-userspace 2>/dev/null) || US_RPM=""
+KO_DISK=$(modinfo -F version "/lib/modules/$KVER/extra/nvidia.ko" 2>/dev/null) || KO_DISK=""
 KCH=0; [ "$KVER" != "$PREV" ] && KCH=1
 DCH=0; [ "$DRIVER_VER" != "$DRV_INSTALLED" ] && DCH=1
+[ "$DRIVER_VER" != "$US_RPM" ] && DCH=1
+[ "$KCH" = 0 ] && [ "$DRIVER_VER" != "$KO_DISK" ] && DCH=1   # on a kernel bump the .ko for $KVER is not installed yet
 
 echo "== in-place upgrade: kernel $PREV -> $KVER, driver ${DRV_INSTALLED:-none} -> $DRIVER_VER (root=$ROOT_DEV UUID=$ROOT_UUID) =="
+echo "   driver on disk: libcuda ${DRV_INSTALLED:-none}, userspace rpm ${US_RPM:-none}, .ko for $KVER ${KO_DISK:-none}"
 [ "$(id -u)" = 0 ]        || { echo "FATAL: run as root"; exit 1; }
+case "$PAGE_SIZE" in 64k) PIN_PG=65536;; *) PIN_PG=4096;; esac
+if [ "$KCH" = 0 ] && [ "$(getconf PAGESIZE)" != "$PIN_PG" ]; then
+  echo "FATAL: the pin is PAGE_SIZE=$PAGE_SIZE but the running $PREV has $(getconf PAGESIZE)-byte pages, and the built kernel has the same release."
+  echo "       A page-size change cannot be made in place at an unchanged kernel release: reinstall from the image, or cross at the next kernel bump."
+  exit 1
+fi
 [ "$KCH$DCH" != 00 ]      || { echo "FATAL: kernel ($KVER) and driver ($DRIVER_VER) both match the running metal — nothing to upgrade"; exit 1; }
 [ -d "$W/rocky-img/rootfs/lib/modules/$KVER" ]     || { echo "FATAL: modules tree missing — run 02/02b first"; exit 1; }
 KO_SRC="$W/rocky-img/rootfs/lib/modules/$KVER/extra/nvidia.ko"
@@ -65,16 +87,28 @@ fi
 command -v zstd >/dev/null || { echo "FATAL: zstd missing (initramfs would silently fall back to gzip)"; exit 1; }
 [ -f "$GRUBCFG" ]         || { echo "FATAL: $GRUBCFG not found — is this the spark-rocky metal?"; exit 1; }
 
-# The open .ko set installs as the kmod rpm on BOTH dispatch paths (#77): same-name new-version =
-# a clean dnf upgrade on a driver bump; same-NEVRA re-run = reinstall (idempotent). /lib/modules on
-# the metal is 100% rpm-owned (kernel rpm + this).
+# Install a local rpm so that exactly its NEVRA is what is installed afterwards: reinstall when it
+# already is (an idempotent re-run), otherwise install -- which with a local file is also the
+# upgrade and, on a rollback run at an older pin, the downgrade (dnf 4.20.0, tested 2026-12-06).
+# --disablerepo: a local file needs no repo metadata, and an unreachable mirror must not be able to
+# fail a step that sits between the userspace swap and the initramfs rebuild. The outcome is
+# checked with rpm -q, not taken from dnf's exit status.
+rpm_converge() {
+  local f=$1 n op=install
+  n=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$f") || return 1
+  rpm -q "$n" >/dev/null 2>&1 && op=reinstall
+  dnf -y -q --nogpgcheck '--disablerepo=*' --setopt=tsflags=noscripts "$op" "$f" || return 1
+  rpm -q "$n" >/dev/null 2>&1
+}
+
+# The open .ko set installs as the kmod rpm on BOTH dispatch paths (#77). /lib/modules on the metal
+# is 100% rpm-owned (kernel rpm + this). Afterwards the .ko on disk must BE the pinned driver.
 install_kmod_rpm() {
   [ -n "${KMODRPM:-}" ] || { echo "FATAL: KMODRPM not set — build.env predates the kmod-rpm pipeline; rerun 02b"; exit 1; }
   [ -f "$W/$KMODRPM" ]  || { echo "FATAL: kmod rpm $W/$KMODRPM missing — rerun 02b"; exit 1; }
-  local NEVRA; NEVRA=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$W/$KMODRPM")
-  local OP=install; rpm -q "$NEVRA" >/dev/null 2>&1 && OP=reinstall
-  dnf -y -q --nogpgcheck --setopt=tsflags=noscripts "$OP" "$W/$KMODRPM" \
-    || { echo "FATAL: dnf $OP of $KMODRPM failed"; exit 1; }
+  rpm_converge "$W/$KMODRPM" || { echo "FATAL: $KMODRPM did not install"; exit 1; }
+  local got; got=$(modinfo -F version "/lib/modules/$KVER/extra/nvidia.ko" 2>/dev/null) || got=""
+  [ "$got" = "$DRIVER_VER" ] || { echo "FATAL: /lib/modules/$KVER/extra/nvidia.ko is driver '${got:-none}' after installing $KMODRPM, not $DRIVER_VER"; exit 1; }
 }
 
 if [ "$KCH" = 1 ]; then
@@ -84,10 +118,7 @@ if [ "$KCH" = 1 ]; then
   # plumbing (static GRUB + our dracut below), so we replicate the %post file copies ourselves.
   [ -n "${KRPM:-}" ] || { echo "FATAL: KRPM not set — build.env predates the rpm pipeline; rerun 01-build-kernel.sh"; exit 1; }
   [ -f "$W/$KRPM" ]  || { echo "FATAL: kernel rpm $W/$KRPM missing — rerun 01-build-kernel.sh"; exit 1; }
-  NEVRA=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$W/$KRPM")
-  if rpm -q "$NEVRA" >/dev/null 2>&1; then DNFOP=reinstall; else DNFOP=install; fi   # idempotent re-run
-  dnf -y -q --nogpgcheck --setopt=tsflags=noscripts "$DNFOP" "$W/$KRPM" \
-    || { echo "FATAL: dnf $DNFOP of $KRPM failed"; exit 1; }
+  rpm_converge "$W/$KRPM" || { echo "FATAL: $KRPM did not install"; exit 1; }
   # The skipped %post copies vmlinuz/System.map/config from /lib/modules/$KVER/ to /boot; do it ourselves.
   for f in vmlinuz System.map config; do
     cp -f "/lib/modules/$KVER/$f" "/boot/$f-$KVER" || { echo "FATAL: $f missing from the kernel rpm"; exit 1; }
@@ -103,7 +134,7 @@ else
   mkdir -p "$BK"; cp -a "/lib/modules/$KVER/extra/"*.ko "$BK"/ 2>/dev/null || true
   install_kmod_rpm
   depmod "$KVER"
-  echo "   replaced .ko set staged at $BK (kernel-side rollback; userspace rollback needs the $DRV_INSTALLED .run)"
+  echo "   replaced .ko set staged at $BK. Rollback = this script again at the previous pin (check it out, rerun 02-02c): it downgrades both rpms and the .run userspace."
 fi
 grep -q "extra/nvidia.ko" "/lib/modules/$KVER/modules.dep" || { echo "FATAL: nvidia.ko not in modules.dep after depmod"; exit 1; }
 
@@ -138,49 +169,34 @@ if [ "$DCH" = 1 ]; then
   # nvidia-driver-userspace. Lay 02c's rpm (the same .run's payload) over them, as 02c does in the
   # image, so rpm -q and rpm -V describe what is on disk (#77). Until 2026-12-06 this step did not
   # exist and the metal carried a 610.43.03 record over 610.57.04 files for four months.
-  USNEVRA=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$W/$USRPM")
-  USOP=install; rpm -q "$USNEVRA" >/dev/null 2>&1 && USOP=reinstall
-  dnf -y -q --nogpgcheck --setopt=tsflags=noscripts "$USOP" "$W/$USRPM" \
-    || { echo "FATAL: dnf $USOP of $USRPM failed"; exit 1; }
+  rpm_converge "$W/$USRPM" || { echo "FATAL: $USRPM did not install"; exit 1; }
   ldconfig
   [ -e "/usr/lib64/libcuda.so.$DRIVER_VER" ] || { echo "FATAL: libcuda.so.$DRIVER_VER gone after the rpm overlay"; exit 1; }
-  echo "  driver userspace rpm-owned: $USNEVRA"
-  # Regenerate the CDI spec. It pins EVERY driver library by full version, so a
-  # bump leaves it pointing at the previous driver and EVERY GPU container dies
-  # with "failed to fulfil mount request: open /usr/lib64/libEGL_nvidia.so.<old>:
-  # no such file or directory". Found on the metal 2026-08-06: the 08-05 bump to
-  # 610.57.04 left 94 references to 610.43.03 and the box could not run a single
-  # GPU container for a day -- nothing noticed, because nothing tried.
-  #
-  # It cannot be regenerated HERE on a real bump: nvidia-ctk reads the driver through NVML, and
-  # NVML refuses while the LOADED module is still the previous driver ("Driver/library version
-  # mismatch") -- which is every bump, until the reboot. This step used to run unconditionally
-  # and fatally; the first bump after it was added (2026-12-06, 610.57.04 -> 620.85.02) died
-  # right here, after the userspace swap and before the initramfs rebuild, and the dispatch
-  # above then refused a re-run. So: regenerate only when the loaded module already matches,
-  # otherwise defer to after the reboot. The doctor (validate.sh) fails on a spec that does not
-  # name the running driver, so the deferred step cannot be forgotten quietly.
-  LOADED_DRV=$(cat /sys/module/nvidia/version 2>/dev/null || true)
-  if ! command -v nvidia-ctk >/dev/null; then
-    echo "WARN: nvidia-ctk absent — /etc/cdi/nvidia.yaml still pins the OLD driver; GPU containers will fail"
-  elif [ "$LOADED_DRV" = "$DRIVER_VER" ]; then
-    nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >/dev/null 2>&1 \
-      || { echo "FATAL: nvidia-ctk cdi generate failed — GPU containers would break"; exit 1; }
-    grep -q "$DRIVER_VER" /etc/cdi/nvidia.yaml \
-      || { echo "FATAL: regenerated CDI spec does not reference $DRIVER_VER"; exit 1; }
-    echo "  CDI spec regenerated for $DRIVER_VER"
-  else
-    CDI_DEFERRED=1
-    echo "  CDI spec NOT regenerated yet: the loaded module is ${LOADED_DRV:-none}, userspace is now $DRIVER_VER (see the last lines of this run)"
-  fi
+  echo "  driver userspace rpm-owned: $(rpm -q nvidia-driver-userspace)"
+  # CDI: nothing to do here. The container toolkit's nvidia-cdi-refresh unit rewrites
+  # /run/cdi/nvidia.yaml at every nvidia module load, i.e. at the reboot this bump needs anyway; the
+  # doctor fails on any spec that does not name the running driver. (Until 2026-12-06 this script
+  # regenerated a static /etc/cdi/nvidia.yaml, which nvidia-ctk cannot do before the reboot: NVML
+  # refuses while the loaded module is the previous driver, and that FATAL stranded the first bump.)
+  [ ! -f /etc/cdi/nvidia.yaml ] || echo "  NOTE: a static /etc/cdi/nvidia.yaml exists and will name the OLD driver after the reboot; delete it (the doctor will insist)"
 fi
 
 echo "== build initramfs (04's flags) =="
+# Built BESIDE the installed one and checked before it replaces it: on a driver-only bump this is the
+# default boot entry's initramfs, and a dracut that dies part-way must not cost the box its boot.
+# The replaced image stays as .prev (one generation).
+INITRD="/boot/initramfs-$KVER.img"
 dracut --force --no-hostonly --compress zstd --omit-drivers "mlx5_core mlx5_ib mlx5_fwctl" \
-  --add-drivers "usb_storage uas xhci_pci xhci_hcd ehci_pci ext4 nvme" --kver "$KVER" "/boot/initramfs-$KVER.img" "$KVER"
-ISZ=$(stat -c%s "/boot/initramfs-$KVER.img" 2>/dev/null || echo 0)
-{ [ "$ISZ" -gt 5000000 ] && [ "$(od -An -tx1 -N4 "/boot/initramfs-$KVER.img" | tr -d ' ')" = 28b52ffd ]; } \
-  || { echo "FATAL: initramfs-$KVER missing/too-small/not-zstd ($ISZ bytes)"; exit 1; }
+  --add-drivers "usb_storage uas xhci_pci xhci_hcd ehci_pci ext4 nvme" --kver "$KVER" "$INITRD.new" "$KVER" \
+  || { echo "FATAL: dracut failed — $INITRD is untouched"; rm -f "$INITRD.new"; exit 1; }
+ISZ=$(stat -c%s "$INITRD.new" 2>/dev/null || echo 0)
+{ [ "$ISZ" -gt 5000000 ] && [ "$(od -An -tx1 -N4 "$INITRD.new" | tr -d ' ')" = 28b52ffd ]; } \
+  || { echo "FATAL: new initramfs-$KVER missing/too-small/not-zstd ($ISZ bytes) — $INITRD is untouched"; rm -f "$INITRD.new"; exit 1; }
+NGSP=$(lsinitrd "$INITRD.new" 2>/dev/null | grep -c "firmware/nvidia/$DRIVER_VER/gsp") || true
+[ "${NGSP:-0}" -ge 1 ] || { echo "FATAL: new initramfs-$KVER carries no GSP firmware for driver $DRIVER_VER — $INITRD is untouched"; rm -f "$INITRD.new"; exit 1; }
+[ ! -f "$INITRD" ] || cp -f "$INITRD" "$INITRD.prev"
+mv -f "$INITRD.new" "$INITRD"
+echo "  initramfs-$KVER.img replaced ($ISZ bytes, $NGSP GSP firmware files for $DRIVER_VER); the previous one is $INITRD.prev"
 
 if [ "$KCH" = 1 ]; then
   # kdump (metal-only, #62): the kdump kexec loader cannot parse our zboot vmlinuz (zimg header,
@@ -230,8 +246,6 @@ if [ "$KCH" = 1 ]; then
   echo "Reboot to boot $KVER; if anything is off, pick the '$PREV [previous - fallback]' entry at the 5s menu."
 else
   echo "UPGRADE-METAL-OK: driver ${DRV_INSTALLED:-none} -> $DRIVER_VER on kernel $KVER (GRUB untouched)."
-  echo "Reboot to load the new driver. Rollback: restore $BK/*.ko + depmod, reinstall the $DRV_INSTALLED .run userspace, rebuild the initramfs, reboot."
-fi
-if [ "${CDI_DEFERRED:-0}" = 1 ]; then
-  echo "AFTER THE REBOOT: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml   (then validate.sh, which fails until the spec names $DRIVER_VER)"
+  echo "Reboot to load the new driver, then run validate.sh (it exits non-zero on a FAIL)."
+  echo "Rollback: this script again at the previous pin. The replaced .ko set is in $BK and the replaced initramfs is $INITRD.prev."
 fi

@@ -29,7 +29,9 @@ fi
 sect "2. kernel + OS + open NVIDIA driver"
 K=$(uname -r);  echo "  kernel:        $K"
 OS=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}"); echo "  os:            $OS"
-DRV=$(modinfo nvidia 2>/dev/null | awk -F: '/^version:/{gsub(/[[:space:]]/,"",$2);print $2}')
+# The LOADED module's version (sysfs), never modinfo: modinfo reads the .ko on disk and answers the
+# same with nothing loaded, and every check below that says "running" means running.
+DRV=$(cat /sys/module/nvidia/version 2>/dev/null)
 echo "  nvidia driver: ${DRV:-NOT LOADED}"
 chk '[ -n "$DRV" ]' "nvidia kernel module loaded"
 [ -z "$EXP_K" ] || chk '[ "$K" = "$EXP_K" ]'   "running kernel matches the built kernel ($EXP_K)"
@@ -42,7 +44,7 @@ chk 'rpm -q "$KMODPKG" >/dev/null 2>&1' "open kernel modules rpm-owned ($KMODPKG
 chk 'rpm -q nvidia-driver-userspace >/dev/null 2>&1' "driver userspace rpm-owned (nvidia-driver-userspace, #77)"
 # Owned is not enough: the record must be for THIS driver (the metal carried a 610.43.03 record
 # over 610.57.04 files, Aug-Dec 2026, and this line passed the whole time).
-USV=$(rpm -q --qf '%{VERSION}' nvidia-driver-userspace 2>/dev/null)
+USV=$(rpm -q --qf '%{VERSION}' nvidia-driver-userspace 2>/dev/null) || USV=""
 chk '[ -n "$DRV" ] && [ "$USV" = "$DRV" ]' "driver userspace rpm is the running driver's (rpm ${USV:-none}, module ${DRV:-none})"
 [ -z "$EXP_D" ] || chk '[ "$DRV" = "$EXP_D" ]' "running driver matches the built driver ($EXP_D)"
 if [ -n "$EXP_PG" ]; then
@@ -83,10 +85,9 @@ CU
     echo "  !! CUDA compile/run FAILED (log: /tmp/va.log):"; tail -3 /tmp/va.log | sed 's/^/     /'; FAIL=1
   fi
   # Managed-memory check (#63): an 8 GiB cudaMallocManaged alloc, written CPU-side and read GPU-side.
-  # vectorAdd's tiny allocation missed the #65 class entirely (the 64k large-allocation fault shipped in
-  # four releases under it); 8 GiB is the size the 2026-07-17 CLK validation used. Deliberately NOT the
-  # ~90 GB serve-scale alloc — that is the serve-gate's job (#67); the doctor must stay safe to run on a
-  # box with work loaded.
+  # 8 GiB is the size the 2026-07-17 CLK validation used. It exercises the UVM path and is NOT the
+  # #65-class detector (see the device-memory check below). Deliberately not the ~90 GB serve-scale
+  # alloc — that is the serve-gate's job (#67); the doctor must stay safe to run on a box with work loaded.
   cat > /tmp/mm.cu <<'CU'
 #include <cstdio>
 __global__ void bump(unsigned char*p,size_t n){for(size_t i=(size_t)blockIdx.x*blockDim.x+threadIdx.x;i<n;i+=(size_t)gridDim.x*blockDim.x) p[i]+=1;}
@@ -101,7 +102,28 @@ CU
     grep -E "managed-mem" /tmp/mm.log
     echo "  ok: 8 GiB managed memory round-trips CPU<->GPU (#63)"
   else
-    echo "  !! managed-memory check FAILED (log: /tmp/mm.log) — the #65-class large-allocation detector:"; tail -3 /tmp/mm.log | sed 's/^/     /'; FAIL=1
+    echo "  !! managed-memory check FAILED (log: /tmp/mm.log):"; tail -3 /tmp/mm.log | sed 's/^/     /'; FAIL=1
+  fi
+  # Device-memory check (#65): ONE 5 GiB cudaMalloc, every byte written on the GPU, a sync per GiB.
+  # This is the #65-class detector. The managed check above is not: managed memory goes through UVM,
+  # and it PASSES on a driver that splits large device mappings at a non-2MiB-aligned boundary
+  # (NVIDIA/open-gpu-kernel-modules#1269) -- observed 2026-12-06 on a 64k kernel with that path
+  # compiled back in: 8 GiB managed passed, this faulted in GiB 3 (the page below 4 GiB). 5 GiB is
+  # the smallest round size that crosses the boundary; the ~90 GiB case is the serve gate's job.
+  cat > /tmp/dm.cu <<'CU'
+#include <cstdio>
+__global__ void wr(unsigned char*p,size_t n){size_t i=(size_t)blockIdx.x*blockDim.x+threadIdx.x,s=(size_t)gridDim.x*blockDim.x; for(;i<n;i+=s) p[i]=0x5a;}
+int main(){const size_t G=1ull<<30, n=5*G; unsigned char*p=0;
+ if(cudaMalloc(&p,n)!=cudaSuccess){printf("  device-mem : 5 GiB cudaMalloc ALLOC FAILED\n"); return 1;}
+ for(size_t o=0;o<n;o+=G){ wr<<<4096,256>>>(p+o,G); cudaError_t e=cudaGetLastError(); if(e==cudaSuccess) e=cudaDeviceSynchronize();
+  if(e!=cudaSuccess){printf("  device-mem : 5 GiB cudaMalloc, write FAULTED in GiB %zu, status=%s\n",o/G,cudaGetErrorString(e)); return 1;} }
+ printf("  device-mem : 5 GiB cudaMalloc, every byte written on the GPU, status=no error\n"); cudaFree(p); return 0;}
+CU
+  if PATH=/usr/local/cuda/bin:$PATH nvcc -o /tmp/dm /tmp/dm.cu >/tmp/dm.log 2>&1 && /tmp/dm >>/tmp/dm.log 2>&1; then
+    grep -E "device-mem" /tmp/dm.log
+    echo "  ok: a 5 GiB device allocation is writable across the 4 GiB boundary (#65)"
+  else
+    echo "  !! device-memory check FAILED (log: /tmp/dm.log) — the #65-class large-allocation detector. Reboot before trusting the GPU again:"; tail -3 /tmp/dm.log | sed 's/^/     /'; FAIL=1
   fi
 else
   echo "  !! nvcc not found — cannot run the GPU CUDA check (a spark-rocky image ships CUDA; its absence is a failure)"; FAIL=1
@@ -116,12 +138,16 @@ NOISE=$(dmesg 2>/dev/null | grep -ciE 'mlx5.*(firmware|insufficient power)|WQ_UN
 chk '[ "${NOISE:-1}" = 0 ]'                      "dmesg clean of the known regressions (mlx5-firmware / WQ_UNBOUND): ${NOISE:-?} hit(s)"
 chk 'systemctl is-active -q nvidia-persistenced' "nvidia-persistenced active (#62 GSP mitigation, baked since #98)"
 chk '[ -c /dev/nvidia-uvm ]'                     "/dev/nvidia-uvm node exists at boot — CDI container launches stat it before any hook; module load alone does not create it (#94 lesson, #98 gate)"
-# A static CDI spec pins every driver library by full version. One left from the previous driver
-# breaks GPU container launches (2026-08-06), and upgrade-metal cannot regenerate it before the
-# reboot (2026-12-06), so the gate is here: a spec that exists must name the running driver.
-if [ -f /etc/cdi/nvidia.yaml ]; then
-  chk '[ -n "$DRV" ] && grep -qF ".so.$DRV" /etc/cdi/nvidia.yaml' "CDI spec names the running driver (${DRV:-?}) — if not: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml"
-fi
+# CDI: a GPU container launch resolves nvidia.com/gpu from the specs in /etc/cdi and /run/cdi. The
+# toolkit's nvidia-cdi-refresh unit writes /run/cdi/nvidia.yaml at every nvidia module load; a hand-
+# generated /etc/cdi/nvidia.yaml is optional and goes stale at the next driver bump. A spec pins every
+# driver library by full version, so one left from another driver breaks launches (2026-08-06), and
+# no spec at all means no GPU container can start. So: at least one, and every one names the running driver.
+CDI_SPECS=$(ls /etc/cdi/nvidia.yaml /run/cdi/nvidia.yaml 2>/dev/null | tr '\n' ' ')
+chk '[ -n "$CDI_SPECS" ]' "a CDI spec exists (${CDI_SPECS:-none in /etc/cdi or /run/cdi}) — none means no GPU containers; is nvidia-container-toolkit's nvidia-cdi-refresh.service present?"
+for CDI_F in $CDI_SPECS; do
+  chk '[ -n "$DRV" ] && grep -qF ".so.$DRV" "$CDI_F"' "CDI spec $CDI_F names the running driver (${DRV:-?}) — if not, delete it (if it is the static /etc/cdi one) or reload the module"
+done
 chk 'systemctl is-active -q chronyd'             "chronyd active (#103 — the image shipped no time sync before it)"
 # The gate is the outcome (a synchronized clock), not the package. Offline boots cannot test it.
 if ip route show default 2>/dev/null | grep -q .; then
@@ -169,3 +195,4 @@ else
   echo " Something above did not come up as expected — see the failed checks (!!) above."
 fi
 line
+exit "$FAIL"   # the status is the result: `validate.sh && next-step` must not run next-step on a FAIL

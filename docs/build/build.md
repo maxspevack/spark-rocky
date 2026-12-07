@@ -151,7 +151,8 @@ Run on the Spark (aarch64 — `05` chroots into the image):
    ```
    It must print `GATE-PASS`. This exercises the large (~90 GB) KV-cache allocation that `05` and `validate.sh`'s `vectorAdd` do **not** — the exact path the 64k regression ([#65](https://github.com/maxspevack/spark-rocky/issues/65)) faulted on. **A release that has not passed the serve gate on its own kernel is not signable.** `vectorAdd` green is necessary, not sufficient.
 2a. **#1269 REPRODUCER, at every driver bump (mandatory since #83's disposition, 2026-08-06).** Run the
-   ≥4 GiB reproducer from the #1269 case file on the built stack; record PASS/FAULT in the bump
+   ≥4 GiB reproducer on the built stack (`scripts/bigalloc-trial.sh single 5`, then `single 90` and
+   `poke 5 ffff0000`; after any FAULT, reboot before the next trial); record PASS/FAULT in the bump
    receipt. Minutes of runtime. A PASS on any driver is the `DRIVER_64K_SAFE` admission evidence —
    this is how a quietly-shipped fix is caught the day we touch it, and 64k restoration stays two
    reviewable lines (#65). Branch crossings additionally follow

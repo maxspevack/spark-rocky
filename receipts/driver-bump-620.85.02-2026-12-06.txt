@@ -101,3 +101,18 @@ LEFT ON THE BOX
   620.85.02-splitpath. Rollback kit: /root/driver-rollback-610.57.04/ (both 610.57.04 rpms, the
   .ko set, the initramfs). Logs: /root/driver-620-bump/ and /root/64ktest/trials/20261207T01*,
   20261207T02*.
+
+ADDENDUM, LATER THE SAME DAY (2026-12-07 03:38-05:27 UTC) — what in this receipt is superseded
+  The static CDI spec: "kept and gated regardless" above no longer holds. /etc/cdi/nvidia.yaml was
+  removed from the metal. nvidia-container-toolkit 1.20.2 writes /run/cdi/nvidia.yaml at every
+  module load, and every GPU launch after the removal ran on that file alone: nine boots, two
+  kernels (6.18.66-clk and the 64k test build), two drivers (620.85.02 and 610.57.04), the serve
+  gate and three 104-cell matrices. upgrade-metal.sh no longer generates a spec; the doctor
+  requires at least one and fails on any that does not name the running driver.
+  The script, again: a round trip through the reworked upgrade-metal.sh, on the metal.
+    620.85.02 -> 610.57.04   UPGRADE-METAL-OK; after the reboot 610.57.04 live, doctor PASS
+                             (30 checks), rpm -V clean on the kmod and userspace rpms
+    610.57.04 -> 620.85.02   UPGRADE-METAL-OK; after the reboot 620.85.02 live, doctor PASS
+                             (30 checks), rpm -V clean on both, 0 Xid, census 18
+  The rollback leg used the 610.57.04 rpms and .run built on 2026-12-06, laid out as a build
+  directory; it was not a fresh 02-02c build at the old pin.

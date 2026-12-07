@@ -142,7 +142,11 @@ chk 'find "$MNT/usr/lib64/NetworkManager" -name libnm-device-plugin-wifi.so 2>/d
 chk '[ -f "$MNT/etc/NetworkManager/conf.d/20-spark-wifi-powersave.conf" ]'  "wifi powersave disabled by default (#84 — PS on measured ~300ms gateway RTT at full signal)"
 chk '[ ! -e "$MNT/etc/spark-rocky-debug-hatch" ]'                        "no DEBUG hatch marker (a DEBUG build is un-releasable)"
 chk '[ -f "$W/config-$KVER" ]'                                           "resolved config-$KVER present (manifest hashes the real build config, not a guessed base glob)"
-chk 'grep -q "$WANT_PG" "$CFG"'                                          "page size matches the pin: $PAGE_SIZE ($WANT_PG) — a 64k pin cannot ship a 4k image"
+# Read from the IMAGE's own kernel payload, not from the file beside the build: a 4k and a 64k build of
+# one kernel version share a release string, so config-$KVER in $W names either. Then bind the two, so
+# the config the manifest hashes is the one the image boots.
+chk 'grep -qx "$WANT_PG" "$MNT/lib/modules/$KVER/config"'                "page size matches the pin: $PAGE_SIZE ($WANT_PG, read from the image's /lib/modules/$KVER/config) — a 64k pin cannot ship a 4k image"
+chk 'cmp -s "$CFG" "$MNT/lib/modules/$KVER/config"'                      "config-$KVER beside the build is byte-identical to the image's kernel config (the manifest hashes the booted config)"
 # 64k CORRECTNESS gate (2026-07-31). Under CONFIG_ARM64_64K_PAGES every GPU mapping >=4 GiB faults on a
 # driver carrying the NV_DMA_SUBMAP_MAX_PAGES misalignment (NVIDIA/open-gpu-kernel-modules#1269, our #65).
 # So a 64k pin may only ship on a driver PROVEN correct under 64k — DRIVER_64K_SAFE in versions.env. This
