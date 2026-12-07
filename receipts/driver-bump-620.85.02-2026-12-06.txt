@@ -116,3 +116,6 @@ ADDENDUM, LATER THE SAME DAY (2026-12-07 03:38-05:27 UTC) — what in this recei
                              (30 checks), rpm -V clean on both, 0 Xid, census 18
   The rollback leg used the 610.57.04 rpms and .run built on 2026-12-06, laid out as a build
   directory; it was not a fresh 02-02c build at the old pin.
+  Step 4 on a 64k build of the PINNED kernel (the limit named above), and the admission that
+  followed: receipts/64k-admission-620.85.02.txt. Throughput on 64k:
+  receipts/reproduce-Qwen3.5-0.8B-64k-vs-4k-2026-12-06.txt.

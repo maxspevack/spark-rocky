@@ -177,7 +177,24 @@ grep -qF 'usr/lib/firmware/mediatek/mt7925/WIFI_RAM_CODE' scripts/05-package-ima
 grep -qF '"$WSTATE" != unavailable' scripts/validate.sh && ok "doctor asserts the wifi device is NOT 'unavailable' (the state that actually shipped)" || no "validate.sh: no assertion against the 'unavailable' state (#84)"
 grep -qF '"${APS:-0}" -ge 1' scripts/validate.sh && ok "doctor requires a SCAN to return APs — the real end-to-end wifi proof" || no "validate.sh: no scan-based wifi check; link-up alone is what #64 wrongly accepted"
 grep -q 'PG64_OK' scripts/05-package-image.sh && ok "05 gates a 64k pin on DRIVER_64K_SAFE (fail-closed)" || no "05: 64k correctness gate missing"
-case " $(. config/versions.env; echo "$DRIVER_64K_SAFE") " in *" $(. config/versions.env; echo "$DRIVER_VER") "*) no "DRIVER_64K_SAFE lists the shipping driver $(. config/versions.env; echo "$DRIVER_VER") — it carries the #1269 defect; a >=4 GiB allocation test must PASS before it earns that";; *) ok "DRIVER_64K_SAFE excludes the defect-carrying shipping driver";; esac
+# Every DRIVER_64K_SAFE entry stands on a committed receipt that carries the reproducer's own lines for a
+# 64 KiB-page run of THAT driver, and a control that faulted (a test never seen failing proves nothing).
+# An empty list is legal and fail-closed (05 then refuses every 64k pin). With a 64k pin, the shipping
+# driver's receipt must also name the pinned kernel commit.
+for _v in $(. config/versions.env; echo "$DRIVER_64K_SAFE"); do
+  _r="receipts/64k-admission-$_v.txt"
+  if [ -f "$_r" ] && grep -qE "^ *BIGALLOC-TRIAL kernel=[^ ]+ pagesize=65536 driver=$(printf '%s' "$_v" | sed 's/\./\\./g') args=single " "$_r" \
+     && grep -qE '^ *BIGALLOC2-PASS mode=single ' "$_r" && grep -qE '^ *BIGALLOC2-FAULT ' "$_r"; then
+    ok "DRIVER_64K_SAFE entry $_v has an admission receipt with the reproducer's 64k PASS lines and a faulting control"
+  else
+    no "DRIVER_64K_SAFE lists $_v without $_r carrying 'BIGALLOC-TRIAL ... pagesize=65536 driver=$_v', a BIGALLOC2-PASS and a BIGALLOC2-FAULT control line"
+  fi
+done
+if [ "$(. config/versions.env; echo "$PAGE_SIZE")" = 64k ]; then
+  if grep -qF "$(. config/versions.env; echo "$CLK_COMMIT")" "receipts/64k-admission-$(. config/versions.env; echo "$DRIVER_VER").txt" 2>/dev/null; then ok "64k pin: the shipping driver's admission receipt names the pinned CLK_COMMIT"; else no "64k pin: receipts/64k-admission-<DRIVER_VER>.txt does not name the pinned CLK_COMMIT — the battery has not run on this kernel commit"; fi
+else
+  ok "page-size pin is 4k (the admission receipt need not name the pinned kernel commit)"
+fi
 if [ "$(. config/versions.env; echo "$PAGE_SIZE")" = 64k ]; then case " $(. config/versions.env; echo "$DRIVER_64K_SAFE") " in *" $(. config/versions.env; echo "$DRIVER_VER") "*) ok "64k pin sits on a 64k-safe driver";; *) no "64k pin on a driver not in DRIVER_64K_SAFE — 05 will refuse (this is the gate working)";; esac; else ok "page-size pin is 4k (the #1269 trade; destination is 64k, see versions.env)"; fi
 # Doctor has no hardcoded issue URL (S1).
 if grep -qF 'issues/new' scripts/validate.sh; then no "validate.sh still prints a hardcoded issue URL (S1)"; else ok "validate.sh has no hardcoded issue URL (S1)"; fi

@@ -24,9 +24,25 @@ ships (`uname -r`).
   allocations and a real vLLM serve with a 93.69 GiB KV cache, zero Xid. The same source with its
   single-submap path compiled out faults at 4 GiB − 64 KiB, the July signature. NVIDIA
   stopped splitting large DMA mappings in the 620 series (`nv-dma.c`, their Bug 6419127); the
-  header guard #1269 describes is unchanged and no longer used to split. Nothing ships 64k:
-  `DRIVER_64K_SAFE` and `PAGE_SIZE` are untouched, and admission is its own change. Same receipt;
-  `docs/build/platform-deltas.md` carries a dated status note.
+  header guard #1269 describes is unchanged and no longer used to split. Same receipt. Admission
+  followed the same day, in its own change (next entry).
+- **620.85.02 admitted to `DRIVER_64K_SAFE`; the pin stays 4k (2026-12-06, #65).** The battery ran
+  again on a 64 KiB-page build of the pinned kernel commit (`a48cbfc9`, the first 64k build of it):
+  5, 45 and 90 GiB allocations, the page at 4 GiB − 64 KiB, a serve with a 94.48 GiB KV cache, zero
+  Xid; the control build faulted at 4 GiB − 64 KiB — `receipts/64k-admission-620.85.02.txt`. The
+  suite now requires such a receipt for every entry on the list (the reproducer's own lines from a
+  64k run, and a control that faulted), and with a 64k pin it requires the receipt to name the
+  pinned kernel commit. `580.173.02` left the list: it passed in July 2026 but no raw output was
+  kept. Nothing ships 64k. The flip is no longer one line: a 4k and a 64k build of one kernel
+  version share a release string, so the page size crosses by reinstall or at a kernel bump, and
+  the image boot gate needs a recovery stick. NVIDIA/open-gpu-kernel-modules#1269 was closed by
+  us on 2026-12-07.
+- **64k against 4k, measured on a correct stack: a wash (2026-12-06, #65).** A-B-A on the 0.8B
+  lane, 104 cells a leg, driver and kernel commit held constant: 64k at median 0.995× of 4k, the
+  two 4k legs agreeing at 0.998, all three throttle-clean within 3–4 °C of the limit —
+  `receipts/reproduce-Qwen3.5-0.8B-64k-vs-4k-2026-12-06.txt`. The June 2026 result (+2.3%) was a
+  35B model on a stack carrying the defect; that model was not re-run. This is the measurement
+  #65 has carried since #81 was folded into it. What it means for the direction is on #65.
 - **The ≥4 GiB reproducer is in the repo, and the doctor has a detector for the class (#65).**
   `scripts/bigalloc2.cu` and `scripts/bigalloc-trial.sh` (builds it, gates on a 1 GiB health
   check, prints one identifying line per trial and any kernel-log line the trial caused).

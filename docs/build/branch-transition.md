@@ -3,7 +3,9 @@
 > **This runbook ran on 2026-12-06.** The orphan tripwire fired on 610 and `main` crossed to the 620 LTS
 > branch at `620.85.02`. Step 0: `receipts/reproduce-Qwen3.5-0.8B-driver-AB-610-vs-620-vs-595-2026-12-06.txt`.
 > The bump, the gates and step 4 (a PASS on 64k): `receipts/driver-bump-620.85.02-2026-12-06.txt`. The
-> candidate order below named 595 first; the decision was 620, the newest branch and an LTS one. The text
+> candidate order below named 595 first; the decision was 620, the newest branch and an LTS one.
+> `620.85.02` joined `DRIVER_64K_SAFE` the same day, in its own change:
+> `receipts/64k-admission-620.85.02.txt`. The text
 > below is the runbook as written for the 610 posture and stays the procedure for the next crossing.
 
 The shipped driver rides the **610 New Feature Branch** deliberately (#83 disposition, 2026-08-06):
@@ -65,10 +67,13 @@ driver as the rollback dir automatically). Rollback = the GRUB fallback entry + 
 
 ## Step 4 — the #1269 reproducer, every bump (crossing or not)
 
-At **every** driver bump, run the ≥4 GiB reproducer (`bigalloc`-class, from the #1269 case file) on
-the built stack and record PASS/FAULT in the bump receipt. Minutes of runtime. This is how a quietly
-shipped fix is caught the day we touch it: a PASS on any driver is the `DRIVER_64K_SAFE` admission
-evidence, and with the gate already in `05`, 64k restoration is two reviewable lines (#65).
+At **every** driver bump, run the ≥4 GiB reproducer (`scripts/bigalloc-trial.sh`) on
+a 64 KiB-page test kernel carrying the new driver and record PASS/FAULT in the bump receipt (the
+defect needs 64 KiB pages; a 4k PASS shows nothing). This is how a quietly shipped fix is caught the
+day we touch it, and it is how the 620 series was caught on 2026-12-06. Admission to
+`DRIVER_64K_SAFE` is its own change with its own receipt, `receipts/64k-admission-<version>.txt`:
+the trial lines from a 64k build of the pinned kernel commit and a control that faults. The suite
+checks for both (`build.md` step 2a).
 
 ## Step 5 — paper
 

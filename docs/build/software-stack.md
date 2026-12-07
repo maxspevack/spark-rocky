@@ -25,11 +25,12 @@ carries Rocky 10.2, `6.18.42-clk` and driver 610.57.04. Serving-container coordi
 ```
 ENV 1 — HOST (ours, the swapped layer)
   OS                       Rocky Linux 10.3 (Red Quartz)
-  kernel                   6.18.66-clk  CIQ Linux Kernel (CLK), 4k pages, zero patches carried here  (rpm-installed, #59; the released image ships 6.18.42-clk; parity benched on stock 6.18.34/4k in June, re-proven on CLK `.39-clk`/4k — median 1.010×, receipt `reproduce-Qwen3.5-0.8B-gen2-2026-07-24.txt`. 64k reverted 2026-07-17 — an NVIDIA driver DMA-submap defect, not a kernel regression: #65 / open-driver #1269. 64k stays the committed direction, held by the `DRIVER_64K_SAFE` gate in 05)
+  kernel                   6.18.66-clk  CIQ Linux Kernel (CLK), 4k pages, zero patches carried here  (rpm-installed, #59; the released image ships 6.18.42-clk; parity benched on stock 6.18.34/4k in June, re-proven on CLK `.39-clk`/4k — median 1.010×, receipt `reproduce-Qwen3.5-0.8B-gen2-2026-07-24.txt`. 64k reverted 2026-07-17 — an NVIDIA driver DMA-submap defect, not a kernel regression: #65 / open-driver #1269. 64k stays the committed direction; the pinned driver was admitted to `DRIVER_64K_SAFE` on 2026-12-06 and the pin is still 4k — platform-deltas.md)
   GPU driver               620.85.02 open module, WE built it            (620 LTS branch, on the metal and pinned on main since 2026-12-06; the released image ships 610.57.04; parity receipts were benched on 610.43.02/.03)
                            NOTE: 620 is a Long Term Support branch (3 years per NVIDIA's lifecycle policy). At 4k it measured 0.989x of
-                           610.57.04 (104-cell A/B, 2026-12-06). It passes the >=4 GiB reproducer on 64k pages
-                           (receipts/driver-bump-620.85.02-2026-12-06.txt); 610 and 595 carry the DMA-submap defect
+                           610.57.04 (104-cell A/B, 2026-12-06). It passes the >=4 GiB battery on a 64k build of the pinned
+                           kernel and is on DRIVER_64K_SAFE (receipts/64k-admission-620.85.02.txt); 64k measured
+                           0.995x of 4k on the 0.8B lane the same day. 610 and 595 carry the DMA-submap defect
                            (open-driver #1269). 580 LTSB is clean under 64k but measured 10.4% SLOWER at 4k
                            (104-cell A/B, 2026-07-31). See platform-deltas.md.
   platform firmware        NVIDIA's latest, via public fwupd/LVFS      (see build.md → Firmware)

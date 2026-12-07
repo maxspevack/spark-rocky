@@ -15,16 +15,22 @@ same memory.) Everything below is peripheral to that.
 
 ## Page size — 64k is the destination, 4k is what ships, and a gate holds the line (#65, #80, #81)
 
-> **Status, 2026-12-06 — the blocker is gone on the pinned driver; the gate has not moved.** `main` now pins
-> driver `620.85.02` (620 LTS branch). On a 64 KiB-page test kernel it passes the ≥4 GiB reproducer, 45 and
-> 90 GiB allocations and a real vLLM serve with a 93.69 GiB KV cache, zero Xid; the same source with its
-> single-submap path compiled out faults at 4 GiB − 64 KiB as before
-> ([`driver-bump-620.85.02-2026-12-06.txt`](../../receipts/driver-bump-620.85.02-2026-12-06.txt)). NVIDIA
-> stopped splitting large mappings in the 620 series (`nv-dma.c`; their Bug 6419127); the header guard
-> described below is unchanged and is no longer used to split. **Nothing ships 64k yet:** `DRIVER_64K_SAFE`
-> still lists `580.173.02` only and `PAGE_SIZE` is `4k`. Admitting `620.85.02` and flipping the pin is the
-> two-line change this section describes, and it has not been made. Everything below is the record of the
-> position on the 610 branch, through 2026-12-06.
+> **Status, 2026-12-06 — the driver blocker is gone and the pinned driver is admitted; the pin is still 4k.**
+> `main` pins driver `620.85.02` (620 LTS branch). NVIDIA stopped splitting large mappings in the 620 series
+> (`nv-dma.c`; their Bug 6419127); the header guard described below is unchanged and is no longer used to
+> split. On a 64 KiB-page build of the pinned kernel commit, `620.85.02` passes the ≥4 GiB battery (5, 45 and
+> 90 GiB allocations, the page at 4 GiB − 64 KiB, a vLLM serve with a 94.48 GiB KV cache, zero Xid), and the
+> same source with its single-submap path compiled out faults at 4 GiB − 64 KiB as before. On that evidence
+> it is on `DRIVER_64K_SAFE`: [`64k-admission-620.85.02.txt`](../../receipts/64k-admission-620.85.02.txt).
+>
+> **Nothing ships 64k.** `PAGE_SIZE` is `4k`, and three things stand between the pin and a 64k release:
+> the page size cannot change in place at an unchanged kernel release (a 4k and a 64k build share a release
+> string, an rpm name and a `/lib/modules` path), so it crosses by reinstall or at a kernel bump; the image
+> boot gate needs a recovery stick; and the owed measurement came back a wash — 64k at **0.995×** of 4k on
+> the 0.8B lane, 104 cells, A-B-A
+> ([`reproduce-Qwen3.5-0.8B-64k-vs-4k-2026-12-06.txt`](../../receipts/reproduce-Qwen3.5-0.8B-64k-vs-4k-2026-12-06.txt)).
+> What that number means for the direction is open on [#65](https://github.com/maxspevack/spark-rocky/issues/65).
+> Everything below is the record of the position on the 610 branch, through 2026-12-06.
 
 **The committed direction is 64 KiB pages.** That is settled for this box and not reopened by benchmarking.
 **What ships today is a 4k-page kernel** (`CONFIG_ARM64_4K_PAGES`, pinned `PAGE_SIZE=4k` in
@@ -33,11 +39,12 @@ same memory.) Everything below is peripheral to that.
 
 **What makes that a lock-in rather than an intention: a fail-closed gate.** `config/versions.env` declares
 `DRIVER_64K_SAFE` — the driver versions *proven* correct under 64k on this hardware — and `05` refuses to
-package a 64k image on any driver not on that list. The released image's driver (`610.57.04`, like `610.43.03` before it) is deliberately absent; `620.85.02`, pinned on `main` since 2026-12-06, has not been admitted (status note above).
-So the day [#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269) lands, the entire change is
-**two reviewable lines** — add the fixed version to `DRIVER_64K_SAFE`, flip `PAGE_SIZE=64k` — and the gate,
-not a promise in a document, is what proves the flip is safe. Flip the pin today and the release aborts at
-packaging. That is the mechanism working.
+package a 64k image on any driver not on that list. The released image's driver (`610.57.04`, like `610.43.03` before it) is deliberately absent; `620.85.02`, pinned on `main` since 2026-12-06, was admitted that day (status note above).
+Through the 610 branch this section promised that the day
+[#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269) landed, the entire change would be
+**two reviewable lines** — add the fixed version to `DRIVER_64K_SAFE`, flip `PAGE_SIZE=64k`. The first line is
+made. The second turned out not to be one line: see the status note. On any driver not on the list, a 64k pin
+still aborts at packaging. That is the mechanism working.
 
 ### The trade as it stood through 2026-12-06: the newest driver or 64k pages, not both
 
@@ -49,7 +56,7 @@ hardware.** The reason is a defect we root-caused and reported upstream:
 |---|---|---|---|
 | **580 (LTSB)** — also what DGX OS ships for the GB10 | ~3 yr per lifecycle policy; **no published per-branch date** | **works** | **0.896× — 10.4% slower** (vs 610.43.03, 2026-07-31) |
 | 590 (dropped), 595 (Production), **610 (New Feature Branch, the released image)** | none for 610 — NFBs have no formal support period (NVIDIA lifecycle policy; 610.57.04 released 2026-08-03, nothing since) | **broken** | 1.000× (baseline; 595.112.13 at 0.998–1.001×, 2026-12-06) |
-| **620 (LTSB, pinned on `main` since 2026-12-06)** | 3 yr per the lifecycle policy | **works in the 2026-12-06 battery; not yet admitted to `DRIVER_64K_SAFE`** | 0.989× of 610.57.04 (2026-12-06) |
+| **620 (LTSB, pinned on `main` since 2026-12-06)** | 3 yr per the lifecycle policy | **passes the battery on a 64k build of the pinned kernel; on `DRIVER_64K_SAFE` since 2026-12-06** | 0.989× of 610.57.04 (2026-12-06) |
 
 So through the 610 branch the two properties we want were on opposite branches, and the branch that gave
 correctness under 64k cost about 10% throughput. That was the whole trade, and it is why the released image
@@ -148,8 +155,15 @@ stack (`expandable_segments`, driver 610.43.03) ran the full matrix but **thrott
 −2 °C T.Limit headroom, 87 °C peak — so the [#43](https://github.com/maxspevack/spark-rocky/issues/43) gate
 **discarded it rather than report it**. Sustained 104-cell sweeps saturate this box's cooling; the redo needs
 the chunked cool-to-≤55 °C protocol from [`scoreboard.md`](../benchmark/scoreboard.md) chapter 3.
-[#81](https://github.com/maxspevack/spark-rocky/issues/81) tracks it. Until then 64k's *magnitude* is
-**plausible and unproven**; the *direction* is a settled opinion, and the gate above is how it stays honest.
+[#81](https://github.com/maxspevack/spark-rocky/issues/81) tracked it and was folded into #65 on 2026-08-06.
+
+**A re-measure exists since 2026-12-06, on a different lane.** With `620.85.02` correct under 64k and no
+workaround needed, a 104-cell A-B-A on Qwen3.5-0.8B put 64k at median **0.995×** of 4k, the two 4k legs
+agreeing at 0.998, all three legs throttle-clean
+([receipt](../../receipts/reproduce-Qwen3.5-0.8B-64k-vs-4k-2026-12-06.txt)). The two cells the June result
+led with came in at 1.00× on that lane. The 35B model the June result was measured on has not been re-run,
+so June's magnitude is neither confirmed nor refuted for that model; on the lane that was measured there is
+no win.
 
 ### How the pin is enforced (process, not just a flag)
 
@@ -163,10 +177,11 @@ in the `.config` symbol plus the stamp, never in a uname tag.
 **Two gates, not one.** The *consistency* gate above proves the image matches the pin. The **correctness**
 gate added 2026-07-31 proves the pin is safe to ship: if `PAGE_SIZE=64k`, `05` requires `DRIVER_VER` to
 appear in `DRIVER_64K_SAFE`, and aborts otherwise. Verified on all three real combinations —
-`4k`/`610.43.03` packages, `64k`/`610.43.03` **refuses**, `64k`/`580.173.02` packages. Four `make test`
-invariants hold the gate in place, including one that fails if the shipping driver is ever added to the safe
-list without earning it. A driver earns a place there only by passing a ≥ 4 GiB allocation test on this
-hardware.
+`4k`/`610.43.03` packages, `64k`/`610.43.03` **refuses**, `64k`/`580.173.02` packages (July 2026; `05` has
+not been run with a 64k pin since). `make test` invariants hold the gate in place. Since 2026-12-06 one of
+them requires every entry on the safe list to have a committed admission receipt carrying the reproducer's
+own lines from a 64 KiB-page run and a control that faulted; `580.173.02` left the list that day because no
+raw output from its July runs was kept.
 
 Historical note: the 64k default shipped undetected in four releases because release validation only ran
 `vectorAdd`, a tiny allocation. The mandatory serve gate that closes that hole is

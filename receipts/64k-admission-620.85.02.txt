@@ -1,0 +1,94 @@
+64k ADMISSION — open driver 620.85.02 on a 64 KiB-page build of the pinned kernel (#65)
+Date: 2026-12-06 Pacific (2026-12-07 03:38-04:50 UTC). Box: single GB10, Rocky 10.3.
+This file is the evidence for the 620.85.02 entry in DRIVER_64K_SAFE (config/versions.env). The
+suite requires it: every entry on that list needs a receipt of this name carrying the
+reproducer's own output lines for a 64 KiB-page run, and a control that faulted.
+
+WHAT RAN
+  Kernel: CLK_COMMIT a48cbfc9545427175e34e34225a820907f5a3066, the commit pinned on main, built by
+  01 with PAGE_SIZE=64k. That is the first 64k build of this commit. It was built in a separate
+  tree with one more change, LOCALVERSION "-clk64k" instead of "-clk", so it installs beside the
+  production kernel as 6.18.66-clk64k (a 4k and a 64k build of one commit otherwise share a
+  release string, an rpm name and a /lib/modules path). Config diff against the production 4k
+  build: 36 lines, the page-size family (ARM64_64K_PAGES, PA_BITS 48 -> 52, PGTABLE_LEVELS 4 -> 3,
+  ARCH_FORCE_MAX_ORDER 10 -> 13, the CONT shifts, the mmap-rnd ranges, three huge-page options
+  that 64k does not offer, VMXNET3 dropped by Kconfig) and LOCALVERSION.
+    kernel-6.18.66_clk64k-1.aarch64.rpm                    sha256 ef5e1e17...c4d6be0e
+    kmod-nvidia-open-6.18.66_clk64k-620.85.02-1.aarch64.rpm sha256 f1fefc84...390d51e0
+  Driver: 620.85.02 from the pinned .run (DRIVER_SHA256 877d18c0...6f8bdf2), built by 02b against
+  that tree. Its conftest/functions.h carries
+    #define NV_SG_ALLOC_TABLE_FROM_PAGES_SEGMENT_PRESENT
+  Booted through a temporary GRUB entry, one-shot each time; entries 0 and 1 and default=0 were
+  never edited. The loaded nvidia.ko was identified on every boot by its build-id note
+  (/sys/module/nvidia/notes/.note.gnu.build-id): stock 6a84dc8c..., control c99217c0... .
+  Reproducer: scripts/bigalloc2.cu through scripts/bigalloc-trial.sh (source sha256 d9a79cac...).
+
+THE BATTERY — stock 620.85.02, one boot, the instrument's lines verbatim
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=single 5
+  BIGALLOC2-PASS mode=single total_gib=5
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=poke 5 ffff0000
+  BIGALLOC2-PASS mode=poke total_gib=5 offset=0xffff0000
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=poke 5 fffe0000
+  BIGALLOC2-PASS mode=poke total_gib=5 offset=0xfffe0000
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=single 45
+  BIGALLOC2-PASS mode=single total_gib=45
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=single 90
+  BIGALLOC2-PASS mode=single total_gib=90
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=chunked 90 3
+  BIGALLOC2-PASS mode=chunked total_gib=90 chunk_gib=3
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=managed 45
+  BIGALLOC2-PASS mode=managed total_gib=45
+  Every trial returned rc=0 and printed no kernel-log line.
+  Same boot: serve gate GATE-PASS ("vLLM served on 6.18.66-clk64k (65536-byte pages)"), recipe
+  qwen3.5-0.8b-arena-2026120501, KV cache 94.48 GiB. Doctor: 28 checks ok, 2 failed, both the
+  provenance lines that compare the running kernel with the 4k stamp on the metal, as they should
+  on a test kernel; the device-memory check passed. Kernel err/crit census 18 lines, the count on
+  the 4k kernel. 0 Xid lines. WiFi connected. kdump did not arm on this kernel: its crashkernel
+  reservation is sized for 4k (see OWED).
+  A later boot of the same kernel and driver ran the 104-cell matrix: 0 Xid lines
+  (receipts/reproduce-Qwen3.5-0.8B-64k-vs-4k-2026-12-06.txt).
+
+THE CONTROL — the same kernel, the same driver source with one conftest line changed
+  conftest.sh:5727, `sg_alloc_table_from_pages_segment();` -> `;`, so the driver compiles its
+  split-submap fallback; functions.h then carries
+    #undef NV_SG_ALLOC_TABLE_FROM_PAGES_SEGMENT_PRESENT
+  Its own boot, the instrument's lines verbatim:
+  BIGALLOC-TRIAL kernel=6.18.66-clk64k pagesize=65536 driver=620.85.02 args=single 5
+  BIGALLOC2-FAULT mode=single total_gib=5 base=0xfff900000000 offset_gib=3 err=an illegal memory access was encountered
+  rc=3
+  kernel-log: NVRM: Xid (PCI:000f:01:00): 31, pid=2466, name=bigalloc2-d9a79, channel 0x00000002,
+  intr 00000000. MMU Fault: ENGINE GRAPHICS GPC1 GPCCLIENT_T1_8 faulted @ 0xfff9_ffff0000. Fault is
+  of type FAULT_PTE ACCESS_TYPE_VIRT_WRITE
+  (base 0xfff900000000 + 0xffff0000: the page at 4 GiB - 64 KiB, the July 2026 signature.)
+  The reproducer can fail on this kernel, and the stock driver does not make it fail.
+
+THE DOCTOR'S DETECTOR, checked against the same control (its own boot)
+  scripts/validate.sh gained a device-memory check: one 5 GiB cudaMalloc, every byte written on
+  the GPU. On the control build:
+    managed-mem: 8 GiB cudaMallocManaged CPU-write/GPU-bump, status=no error, data=ok
+    device-mem : 5 GiB cudaMalloc, write FAULTED in GiB 3, status=an illegal memory access was encountered
+  The 8 GiB managed-memory check passes on the defective build. It was never a detector for this
+  defect; the device-memory check is.
+
+WHAT THIS DOES NOT SHOW
+  - Nothing ships 64k. PAGE_SIZE is 4k on main, and no 64k image has been built, flashed or
+    boot-gated at this pin. The test kernel is not the release kernel: it differs by LOCALVERSION.
+  - One driver version, one box, one evening. The 0.8B lane is the only served workload beyond
+    the serve gate.
+  - Driver 580.173.02 left DRIVER_64K_SAFE in the same change. It passed this class of test on
+    64k in July 2026 (#65, comment of 2026-07-31), but no raw output from those runs was kept,
+    and the list now admits only what a committed receipt shows.
+
+OWED BEFORE A 64k RELEASE (none of it done)
+  - The PAGE_SIZE flip is a reinstall or a kernel bump, never an in-place change at 6.18.66-clk:
+    the 4k and 64k builds would share one release string. upgrade-metal.sh now refuses it.
+  - 01 -> 05 with PAGE_SIZE=64k, the image boot gate (05b) on a recovery stick, the serve gate
+    on the booted image.
+  - kdump on 64k: a larger crashkernel reservation and the raw Image re-extracted for the new
+    kernel. The metal reserves 576M today; kdump-utils 1.0.61 (kdump-lib.sh) adds 100M for a
+    64k kernel and 384M more where an SMMU is present.
+
+Logs on the box: /root/64k-pin/ (chain.log, battery/, control/). Test tree: /root/spark-rocky-64k-pin.
+Earlier run of the same battery on the July test kernel (6.18.39-clk64k):
+receipts/driver-bump-620.85.02-2026-12-06.txt, runbook step 4.
+Issues: #65 (64k restoration), #83 (the driver crossing that made this possible).

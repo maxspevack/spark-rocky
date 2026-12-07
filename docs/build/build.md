@@ -8,7 +8,7 @@ How deliverable #1 is made, and how to rebuild it yourself. Everything carries *
 - ~40 GB free for the rootfs + image.
 
 ## The pipeline (run in order)
-All versions are pinned in one place, [`../../config/versions.env`](../../config/versions.env) (`KERNEL_SOURCE` — **`clk` is the default**, `CLK_COMMIT`, the `kernelorg` A/B pins `KVER`/`KCONFIG`/`KERNEL_SHA256`, `DRIVER_VER`+`DRIVER_SHA256`, `ROCKY_RELEASEVER`, and **`PAGE_SIZE`** — currently `4k`; 64k was reverted 2026-07-17 when 64k serves faulted, root-caused 2026-07-31 to an NVIDIA open-driver DMA-submap defect ([open-gpu-kernel-modules#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269), ours) and gate-held via `DRIVER_64K_SAFE`; see [platform-deltas](platform-deltas.md#page-size--64k-is-the-destination-4k-is-what-ships-and-a-gate-holds-the-line-65-80-81)). Every script sources it; bumping a pin and rebuilding is the whole "stay current" mechanism (below). The kernel release is derived by `make kernelrelease`: clk builds carry the **`-clk` lineage suffix** (`uname -r` = `6.18.42-clk` — uname states *where the source came from*, the distro convention), while `PAGE_SIZE` only flips the `CONFIG_ARM64_4K_PAGES`/`_64K_PAGES` symbol (config properties never ride uname). Integrity models differ honestly per source: kernel.org tarballs verify against a GPG-signed SHA256 pin; the CLK tarball is commit-addressed over TLS (GitHub archive bytes are not byte-stable, so no tarball hash exists to pin).
+All versions are pinned in one place, [`../../config/versions.env`](../../config/versions.env) (`KERNEL_SOURCE` — **`clk` is the default**, `CLK_COMMIT`, the `kernelorg` A/B pins `KVER`/`KCONFIG`/`KERNEL_SHA256`, `DRIVER_VER`+`DRIVER_SHA256`, `ROCKY_RELEASEVER`, and **`PAGE_SIZE`** — currently `4k`; 64k was reverted 2026-07-17 when 64k serves faulted, root-caused 2026-07-31 to an NVIDIA open-driver DMA-submap defect ([open-gpu-kernel-modules#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269), ours) and gate-held via `DRIVER_64K_SAFE` (the pinned `620.85.02` was admitted 2026-12-06; the pin is still `4k`); see [platform-deltas](platform-deltas.md#page-size--64k-is-the-destination-4k-is-what-ships-and-a-gate-holds-the-line-65-80-81)). Every script sources it; bumping a pin and rebuilding is the whole "stay current" mechanism (below). The kernel release is derived by `make kernelrelease`: clk builds carry the **`-clk` lineage suffix** (`uname -r` = `6.18.42-clk` — uname states *where the source came from*, the distro convention), while `PAGE_SIZE` only flips the `CONFIG_ARM64_4K_PAGES`/`_64K_PAGES` symbol (config properties never ride uname). Integrity models differ honestly per source: kernel.org tarballs verify against a GPG-signed SHA256 pin; the CLK tarball is commit-addressed over TLS (GitHub archive bytes are not byte-stable, so no tarball hash exists to pin).
 
 | Step | Script | Produces |
 |---|---|---|
@@ -151,11 +151,14 @@ Run on the Spark (aarch64 — `05` chroots into the image):
    ```
    It must print `GATE-PASS`. This exercises the large (~90 GB) KV-cache allocation that `05` and `validate.sh`'s `vectorAdd` do **not** — the exact path the 64k regression ([#65](https://github.com/maxspevack/spark-rocky/issues/65)) faulted on. **A release that has not passed the serve gate on its own kernel is not signable.** `vectorAdd` green is necessary, not sufficient.
 2a. **#1269 REPRODUCER, at every driver bump (mandatory since #83's disposition, 2026-08-06).** Run the
-   ≥4 GiB reproducer on the built stack (`scripts/bigalloc-trial.sh single 5`, then `single 90` and
-   `poke 5 ffff0000`; after any FAULT, reboot before the next trial); record PASS/FAULT in the bump
-   receipt. Minutes of runtime. A PASS on any driver is the `DRIVER_64K_SAFE` admission evidence —
-   this is how a quietly-shipped fix is caught the day we touch it, and 64k restoration stays two
-   reviewable lines (#65). Branch crossings additionally follow
+   ≥4 GiB reproducer on a 64 KiB-page test kernel carrying the new driver (`scripts/bigalloc-trial.sh
+   single 5`, then `single 90` and `poke 5 ffff0000`; after any FAULT, reboot before the next trial);
+   record PASS/FAULT in the bump receipt. The defect needs 64 KiB pages, so a PASS on the 4k build is
+   a health check and nothing more. A version joins `DRIVER_64K_SAFE` only with
+   `receipts/64k-admission-<version>.txt`: those trial lines from a 64k build of the pinned kernel
+   commit, and a control that faults (the suite checks for both;
+   [`64k-admission-620.85.02.txt`](../../receipts/64k-admission-620.85.02.txt) is the model). Branch
+   crossings additionally follow
    [`branch-transition.md`](branch-transition.md) — the crossing A/B is its mandatory step 0.
 
 2b. **BOOT GATE (mandatory since #86; first enforced on the 20260805 release).** From the operator
