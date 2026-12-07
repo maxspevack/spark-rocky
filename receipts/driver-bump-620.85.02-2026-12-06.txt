@@ -24,7 +24,8 @@ BUILD (on the box: 02 -> 02b -> 02c -> 04, kernel unchanged, exit 0)
   the 610.57.04 rpm also carried. Among the additions: nvidia-pcc, the Vulkan SC ICD, libnvidia-fmdrv,
   -imex, -tileiras and -vksc-core, and display-t264-dce firmware.
   Image: IMAGE-VERIFY-OK, not flashed. The image boot gate (05b) is OWED: the box has no
-  recovery stick. That image predates the script fixes below; rebuild it before the gate.
+  recovery stick. The image on the box was re-assembled (04) at ca6b9a0, after the script
+  fixes below.
 
 METAL UPGRADE, AND A DEFECT IN IT
   scripts/upgrade-metal.sh died on its first driver bump since 2026-08-06: it regenerated the CDI
