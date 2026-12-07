@@ -1,0 +1,72 @@
+=== ON-SERVE TUNING SYNC — retest at sparkrun 0.4.2 (2026-12-06): still NEGATIVE, cause found ===
+The claim under test (#101): "`sparkrun run @spark-rocky/<recipe>` copies the registry's tuning
+config to the local tuning cache and mounts it via VLLM_TUNED_CONFIG_FOLDER."
+Verdict: FALSE at sparkrun 0.4.2 (tag v0.4.2 = 593e3920, which is also upstream main on
+2026-12-06). The three signatures of the 0.3.1 receipt (tuning-onserve-gap-2026-08-12.txt) all
+reproduce.
+
+STACK
+  Box: single GB10, Rocky 10.3, kernel 6.18.66-clk (4k pages), open driver 610.57.04.
+  sparkrun 0.4.2 from PyPI. Registry `spark-rocky` added by URL: Tuning `tuning`, Trusted no.
+  Registry checkout at 1e541d2 (2026-12-06). The config in the checkout and in this repo have the
+  same sha256: 3f5cfbef4210253d71d1a8fb1595b54abf0fbd7d6416171e18cd18524a48588f.
+  Recipe: @spark-rocky/nemotron-3-super-120b-a12b-nvfp4-mtp-nst3-2026072302.
+  Image: ghcr.io/spark-arena/dgx-vllm-eugr-nightly:2026072302 (vLLM 0.23.1rc1.dev1408+ga354a9055).
+  Clean GPU pool: rebooted before the serve, 2 GiB in use at launch.
+
+THE SERVE (a real serve; a dry run skips the sync by construction)
+  sparkrun run <recipe> --hosts localhost --no-follow        rc=0
+  [4/6] Syncing tuning configs    done (0.0s)
+  HTTP-ready 965.9 s after container start; /v1/models and a 24-token completion returned.
+  Xid lines after teardown: 0.
+
+EVIDENCE, captured before teardown
+  1. ~/.cache/sparkrun/tuning does not exist before launch, after launch, or at readiness.
+  2. No VLLM_TUNED_CONFIG_FOLDER in the container environment or in the vllm process environment
+     (/proc/<pid>/environ). The container mounts are the HF cache, the runtime cache, /etc/passwd
+     and /etc/group.
+  3. The serve log, verbatim (sparkrun writes it to /tmp/sparkrun_serve.log inside the container;
+     `docker logs` never carries it):
+       (EngineCore pid=443) WARNING 12-06 14:25:43 [fused_moe.py:1108] Using default MoE config.
+       Performance might be sub-optimal! Config file not found at /usr/local/lib/python3.12/
+       dist-packages/vllm/model_executor/layers/fused_moe/configs/E=512,N=2688,device_name=NVIDIA_GB10.json
+
+CAUSE (source read at tag v0.4.2 from the upstream repository, 2026-12-06)
+  - src/sparkrun/core/asset_preparation.py:29 runs the registry sync only
+    `if sync_tuning and not dry_run and registry_mgr is not None`.
+  - src/sparkrun/api/_run.py builds the arguments for launch_inference() (line 769 on) with no
+    `registry_mgr` entry — the name does not occur in the file — so the launcher's default, None,
+    applies.
+  - src/sparkrun/core/launcher.py:1592-1594 creates a manager from the config only inside
+    `if recipe.mods:`. A recipe without mods reaches prepare_tuning() with None, and the sync is
+    skipped without a message.
+  The lookup is sound when it runs: recipe.source_registry is 'spark-rocky', and with a manager
+  find_tuning_configs("vllm", registry_name="spark-rocky") returns the config.
+
+CONTROL 1 (same box, same sparkrun, same loaded recipe; the manager argument is the only variable)
+  prepare_tuning(recipe, ..., registry_mgr=None)   -> ~/.cache/sparkrun/tuning/vllm not created
+  prepare_tuning(recipe, ..., registry_mgr=<mgr>)  -> created; the file's sha256 is 3f5cfbef...588f
+  The synced copy was removed afterwards, so the box is back to having no tuning cache.
+
+CONTROL 2, end to end (same box, sparkrun, registry checkout and day; a recipe WITH `mods`)
+  sparkrun run @spark-rocky/qwen3.5-0.8b-arena-2026072302 --hosts localhost --trust --no-follow
+  From a rebooted pool with no tuning cache: rc=0, the same `[4/6] Syncing tuning configs
+  done (0.0s)` line, and this time
+    ~/.cache/sparkrun/tuning/vllm/E=512,N=2688,device_name=NVIDIA_GB10.json exists (sha256
+    3f5cfbef...588f, equal to the checkout's);
+    the container environment and the vllm processes carry VLLM_TUNED_CONFIG_FOLDER=/tuning/vllm;
+    the container mounts ~/.cache/sparkrun/tuning/vllm at /tuning/vllm.
+  HTTP-ready 263.7 s after container start, /v1/models answered, 0 Xid lines. The cache was
+  removed afterwards. This serve says nothing about whether the mod itself was applied.
+
+LIMITS
+  - By the code path this is not specific to URL-added registries: any registry recipe without
+    `mods` takes it. Only @spark-rocky was served; no recipe from another registry was tested.
+  - Control 2 shows that an existing tuning cache is mounted and exported. Whether vLLM then
+    reads the Nemotron config from it was not shown by that serve: the 0.8B serve log carries
+    no fused-MoE lookup at all. A Nemotron serve later the same day, on the gen-3 image with the
+    cache filled by hand, shows it: moe-config-retest-gen3-2026-12-06.txt.
+  - The 0.3.1 receipt attributed the gap to URL-added registries. That attribution was a guess
+    and is withdrawn; the August evidence itself stands.
+Workaround: unchanged, tuning/README.md. Logs: /root/101-retest-20261206* and
+/root/101-control-20261206* on the box.
