@@ -35,11 +35,13 @@ ENV 1 — HOST (ours, the swapped layer)
   python torch?            NOT INSTALLED   ← correct; models don't run on the host
 
 ENV 2 — SERVING CONTAINER (constant, the AI stack; pinned in config/serving-images.env)
-  current gen 2 (behind every receipt since 2026-07-24): dgx-vllm mirror tag 2026072302 —
+  current gen 3 (adopted 2026-12-06, validated on the 0.8B lane): dgx-vllm mirror tag 2026120501 —
+    torch 2.14.0+cu130 ; vLLM 0.35.0rc1.dev58 (built 2026-12-02) ; transformers 5.24.1 ; flashinfer 0.7.6 ; triton 3.8.0
+  gen 2 (behind every receipt from 2026-07-24 through 2026-12-06 and every promoted recipe): tag 2026072302 —
     torch 2.11.0+cu130 ; vLLM 0.23.1rc1.dev1408 (built 2026-07-23) ; transformers 5.14.1 ; flashinfer 0.6.15
   June generation vllm-node* (behind the June parity receipts; kept as the regression baseline):
     torch 2.11.0+cu130 ; vLLM 0.22.1rc1.dev330+g6deb05e0e (built 2026-06-10) ; transformers 5.11.0 ; flashinfer 0.6.13
-  CUDA runtime 13.0 inside both generations
+  CUDA runtime 13.0 inside all three generations
 
 ENV 3 — BENCHMARK CLIENT llama-benchy (host, uvx; version pinned in scripts/run-benchmark-matrix.sh)
   transformers: yes (to tokenize) ; torch: no  ← THIS is the "PyTorch not found" line

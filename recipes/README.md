@@ -62,6 +62,7 @@ a sparkrun-v2 re-expression (flag semantics verbatim), receipted under sparkrun 
 | File | Derivation | Receipt |
 |---|---|---|
 | `qwen3.5-0.8b-arena-2026072302.yaml` | `qwen3.5-0.8b-arena.yaml` with a one-line `container:` delta to the permanent gen-2 tag (#71) — same serve, pinned runtime | `reproduce-Qwen3.5-0.8B-gen2-2026-07-24.txt` (v1, via `run-recipe.sh`) |
+| `qwen3.5-0.8b-arena-2026120501.yaml` | the gen-2 variant above with its `container:` and `description:` lines moved to mirror tag 2026120501 (#102); v1-form, unserved, like its parent | `reproduce-Qwen3.5-0.8B-gen3-2026-12-06.txt` (v1, via `run-recipe.sh`) |
 
 ## Add a recipe
 

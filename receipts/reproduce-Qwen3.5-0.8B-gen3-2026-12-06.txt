@@ -1,0 +1,83 @@
+SERVING GENERATION 3 VALIDATION — Qwen3.5-0.8B, full canonical matrix (#102)
+Date: 2026-12-06
+
+WHAT WE VALIDATED
+  The dgx-vllm mirror tag 2026120501 serves and benchmarks on the shipped stack, and the
+  gen-2 -> gen-3 runtime delta is measured cell by cell against two gen-2 runs made the same day
+  on the same boot stack. The gen-2 pin was 136 days old; the drift sensor flags a serving pin
+  older than a month.
+
+HOST STACK
+  Rocky Linux 10.3 · kernel 6.18.66-clk (4k pages) · open driver 610.57.04 · single GB10.
+  Serving container: ghcr.io/spark-arena/dgx-vllm-eugr-nightly:2026120501
+    digest sha256:a7d15d046d7edab0c43b494a965fc86032eb2f7ef157c52ff653738f4f9eda45
+    (three sources agree, 2026-12-06: the mirror's build-index.json, the live ghcr index, and
+    the digest docker reports after the pull)
+    source eugr/spark-vllm:nightly-20261202 (sha256:3c79ad4d...33ef7), built from
+    spark-vllm-docker a169da5e. The image's own labels and pip metadata:
+    vLLM 0.35.0rc1.dev58+gdf2accab4.d20261202.cu130 · FlashInfer 0.7.6 · FastAPI 0.136.3 ·
+    torch 2.14.0+cu130 · transformers 5.24.1 · triton 3.8.0
+    (gen 2: vLLM 0.23.1rc1.dev1408 · FlashInfer 0.6.15 · torch 2.11.0 · transformers 5.14.1 ·
+    triton 3.6.0). The vLLM hash df2accab is not a commit in vllm-project/vllm.
+  Recipe: qwen3.5-0.8b-arena-2026072302 with only the container: and description: lines changed
+  (recipes/qwen3.5-0.8b-arena-2026120501.yaml). llama-benchy 0.3.8 via
+  scripts/run-benchmark-matrix.sh.
+  Serve gate: GATE-PASS on this image and kernel before the matrix, from its own clean boot
+  (run with VEND pointed away, so the release gate's receipt was not rewritten).
+
+COMMANDS
+  VEND=/root/.no-vend bash scripts/serve-gate.sh qwen3.5-0.8b-arena-2026120501 8000   # GATE-PASS
+  (reboot)
+  ./run-recipe.sh qwen3.5-0.8b-arena-2026120501 --solo
+  bash scripts/run-benchmark-matrix.sh 8000 Qwen/Qwen3.5-0.8B gen3-2026120501.csv
+
+RESULT — receipts/qwen3.5-0.8b-matrix-gen3-2026-12-06.csv
+  Cell by cell, t_s_mean, 104 common cells. Decode = tg128 + ctx_tg (n=52); prefill = pp2048 +
+  ctx_pp (n=52), the split of the gen-2 receipt.
+
+  vs gen 2, same day, same kernel and driver (the runtime delta, image the only variable):
+                               median    decode    prefill
+    gen 3 / gen 2 run A1       1.069     1.016     1.140
+    gen 3 / gen 2 run A2       1.084     1.018     1.147
+    gen 2 repeat (A2 / A1)     0.998     0.998     0.997     <- the noise floor
+    81 of 104 cells are above BOTH gen-2 runs; 9 are below both.
+    Headline tg128 (c1): 126.62 t/s (gen 2 the same day: 124.22 and 124.40).
+    pp2048 (c1): 28407.58 t/s (gen 2: 22612.19 and 20622.88).
+    Below both gen-2 runs by more than 5%, three cells, all decode at concurrency 2 under deep
+    context: tg128 @ d16384 (c2) 0.89, ctx_tg @ d16384 (c2) 0.89, ctx_tg @ d65535 (c2) 0.88.
+
+  READING: the generation moves prefill by about 14% and decode by under 2%. The delta is the
+  image as a unit (vLLM, FlashInfer, torch, triton and transformers all moved); nothing is
+  attributed to one component.
+
+RESULT — VS PUBLISHED
+  Cell by cell vs data/published-raw-Qwen3.5-0.8B-sub1777633319098.md, 104 common cells:
+    median 1.082x · decode median 1.019x · prefill median 1.153x
+    single-user contextual pp2048 @ d* (c1): 0.82-1.16x (gen 2 in July: 0.68-0.82x, #18)
+  Method check: the same computation on the July gen-2 CSV returns that receipt's own numbers
+  (1.010 / 1.010 / 1.011, worst class 0.68-0.82).
+
+WHAT CHANGED IN THE RUNTIME, AS OBSERVED
+  * KV cache: vLLM 0.35 sizes an "extensible KV cache" from memory measured after warmup. On
+    this serve it was still extended to its full size before readiness ("Extended KV cache to
+    13765 blocks (90.74 GiB)"), and the templog shows 100-101 GB in use for the whole matrix.
+    The serve gate therefore still exercises the large allocation it exists for.
+    Available KV cache: 91.84 GiB (gen 2 the same day: 89.49 and 89.24).
+  * vLLM now warns that gpu_memory_utilization below 1.0 only caps the instance and advises
+    leaving it unset. The recipe keeps 0.8; nothing was changed to follow the advice.
+  * New at startup, harmless here: a torchcodec import traceback, and 18 warnings of the form
+    "Attempted to load weight ... with dtype torch.float32 into parameter with dtype
+    torch.bfloat16".
+
+CAVEATS
+  * One gen-3 run against two gen-2 runs. The medians clear the noise floor by a wide margin;
+    single cells do not (18 cells moved more than 5% between the two gen-2 runs).
+  * THROTTLE-CHECK: CLEAN with WARN: min T.Limit headroom 5C, max temp 81C, thermal_slowdown
+    "ok" throughout.
+  * The registry's promoted recipes still name the gen-2 tag. This receipt validates the image
+    on the 0.8B lane only; a promoted recipe at this tag needs its own receipt.
+  * Cross-date qualifier on the VS PUBLISHED read, as in the gen-2 receipt: the published
+    entry's vLLM build is unpinned and predates this runtime by months.
+
+Baselines: receipts/qwen3.5-0.8b-matrix-610.57.04-4k-2026-12-06-A1.csv and -A2.csv (gen 2,
+measured for the driver crossing A/B the same day).
