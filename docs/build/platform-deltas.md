@@ -15,6 +15,17 @@ same memory.) Everything below is peripheral to that.
 
 ## Page size — 64k is the destination, 4k is what ships, and a gate holds the line (#65, #80, #81)
 
+> **Status, 2026-12-06 — the blocker is gone on the pinned driver; the gate has not moved.** `main` now pins
+> driver `620.85.02` (620 LTS branch). On a 64 KiB-page test kernel it passes the ≥4 GiB reproducer, 45 and
+> 90 GiB allocations and a real vLLM serve with a 93.69 GiB KV cache, zero Xid; the same source with its
+> single-submap path compiled out faults at 4 GiB − 64 KiB as before
+> ([`driver-bump-620.85.02-2026-12-06.txt`](../../receipts/driver-bump-620.85.02-2026-12-06.txt)). NVIDIA
+> stopped splitting large mappings in the 620 series (`nv-dma.c`; their Bug 6419127); the header guard
+> described below is unchanged and is no longer used to split. **Nothing ships 64k yet:** `DRIVER_64K_SAFE`
+> still lists `580.173.02` only and `PAGE_SIZE` is `4k`. Admitting `620.85.02` and flipping the pin is the
+> two-line change this section describes, and it has not been made. Everything below is the record of the
+> position on the 610 branch, through 2026-12-06.
+
 **The committed direction is 64 KiB pages.** That is settled for this box and not reopened by benchmarking.
 **What ships today is a 4k-page kernel** (`CONFIG_ARM64_4K_PAGES`, pinned `PAGE_SIZE=4k` in
 [`config/versions.env`](../../config/versions.env)) — not because 4k is better here, but because 64k is
@@ -22,25 +33,27 @@ same memory.) Everything below is peripheral to that.
 
 **What makes that a lock-in rather than an intention: a fail-closed gate.** `config/versions.env` declares
 `DRIVER_64K_SAFE` — the driver versions *proven* correct under 64k on this hardware — and `05` refuses to
-package a 64k image on any driver not on that list. The shipping driver (`610.57.04`, like `610.43.03` before it) is deliberately absent.
+package a 64k image on any driver not on that list. The released image's driver (`610.57.04`, like `610.43.03` before it) is deliberately absent; `620.85.02`, pinned on `main` since 2026-12-06, has not been admitted (status note above).
 So the day [#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269) lands, the entire change is
 **two reviewable lines** — add the fixed version to `DRIVER_64K_SAFE`, flip `PAGE_SIZE=64k` — and the gate,
 not a promise in a document, is what proves the flip is safe. Flip the pin today and the release aborts at
 packaging. That is the mechanism working.
 
-### The trade, stated plainly: you cannot have both the newest driver and 64k pages
+### The trade as it stood through 2026-12-06: the newest driver or 64k pages, not both
 
-**64 KiB pages and the current NVIDIA driver branches are mutually exclusive on this hardware.** The reason
-is a defect we root-caused and reported upstream:
+**Through the 610 branch, 64 KiB pages and the current NVIDIA driver branches were mutually exclusive on this
+hardware.** The reason is a defect we root-caused and reported upstream:
 **[NVIDIA/open-gpu-kernel-modules#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269)**.
 
-| driver branch | support commitment | 64 KiB pages | relative perf (4k, measured 2026-07-31) |
+| driver branch | support commitment | 64 KiB pages | relative perf (4k) |
 |---|---|---|---|
-| **580 (LTSB)** — also what DGX OS ships for the GB10 | ~3 yr per lifecycle policy; **no published per-branch date** | **works** | **0.896× — 10.4% slower** |
-| 590 (dropped), 595 (Production), **610 (New Feature Branch, what we ship)** | none for 610 — NFBs have no formal support period (NVIDIA lifecycle policy; 610.57.04 released 2026-08-03) | **broken** | 1.000× (baseline) |
+| **580 (LTSB)** — also what DGX OS ships for the GB10 | ~3 yr per lifecycle policy; **no published per-branch date** | **works** | **0.896× — 10.4% slower** (vs 610.43.03, 2026-07-31) |
+| 590 (dropped), 595 (Production), **610 (New Feature Branch, the released image)** | none for 610 — NFBs have no formal support period (NVIDIA lifecycle policy; 610.57.04 released 2026-08-03, nothing since) | **broken** | 1.000× (baseline; 595.112.13 at 0.998–1.001×, 2026-12-06) |
+| **620 (LTSB, pinned on `main` since 2026-12-06)** | 3 yr per the lifecycle policy | **works in the 2026-12-06 battery; not yet admitted to `DRIVER_64K_SAFE`** | 0.989× of 610.57.04 (2026-12-06) |
 
-So the two properties we want are on opposite branches, and the branch that gives correctness under 64k costs
-about 10% throughput. That is the whole trade, and it is why we ship 4k on 610.
+So through the 610 branch the two properties we want were on opposite branches, and the branch that gave
+correctness under 64k cost about 10% throughput. That was the whole trade, and it is why the released image
+ships 4k on 610.
 
 `kernel-open/common/inc/nv-linux.h` guards its DMA-submap sizing with `CONFIG_ARM64_4K_PAGES`, but the
 invariant that guard implements — *"the mapped IOVA range must be aligned at 2M boundary"*, per NVIDIA's own
@@ -117,6 +130,7 @@ bytes of each window and is empty when `δ = 0` — which accounts for every off
 **Consequence: [NVIDIA/open-gpu-kernel-modules#1269](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1269)
 is now the real gate on 64k**, not a nice-to-have. With the 580 fallback priced and rejected, there is no route
 to 64k that is simultaneously correct, fast, patch-free and workload-agnostic until that fix ships.
+*(2026-12-06: a fix shipped in the 620 series by another route — the status note at the top of this section.)*
 
 ### Why 64k is worth wanting at all — and why that number is now suspect
 
@@ -172,7 +186,7 @@ stock `fwupd` applies it — no DGX OS, no Enterprise entitlement, no proprietar
 lvfs && fwupdmgr refresh && fwupdmgr upgrade`). As of 2026-07-17 this box is on the **latest published**: UEFI
 `0x02009b0b` (the SoC/UEFI+GPU stability package), EC `0x03000508`, USB-C PD `0x00000516` — applied via
 capsule-on-disk with stock `fwupd`, `fwupdmgr get-updates` clean after. GPU VBIOS `9A.0B.25.00.00` and the GSP
-firmware ride the driver (`610.57.04` as of 2026-08-05) and are current with it.
+firmware ride the driver (`620.85.02` on the metal as of 2026-12-06; `610.57.04` in the released image) and are current with it.
 **Consequence:** parity benchmarks run on the same latest firmware a DGX OS box runs — no firmware confound.
 
 ## Ledger

@@ -1,5 +1,11 @@
 # Driver branch transition — the #83 contingency runbook
 
+> **This runbook ran on 2026-12-06.** The orphan tripwire fired on 610 and `main` crossed to the 620 LTS
+> branch at `620.85.02`. Step 0: `receipts/reproduce-Qwen3.5-0.8B-driver-AB-610-vs-620-vs-595-2026-12-06.txt`.
+> The bump, the gates and step 4 (a PASS on 64k): `receipts/driver-bump-620.85.02-2026-12-06.txt`. The
+> candidate order below named 595 first; the decision was 620, the newest branch and an LTS one. The text
+> below is the runbook as written for the 610 posture and stays the procedure for the next crossing.
+
 The shipped driver rides the **610 New Feature Branch** deliberately (#83 disposition, 2026-08-06):
 newest viable line, every published receipt lives there, and the 64k destination (#65) is reachable
 only from the NFB lineage. The price of that posture is that an NFB carries **no formal support
@@ -51,7 +57,7 @@ path-diff RPM packaging regenerates per driver; check the glvnd exclusion surviv
 
 ## Step 3 — build + gates, standard order
 
-`01`→`05` (kernel unchanged → `02b`/`02c`/`04`/`05`), then in order: `serve-gate.sh` (GATE-PASS),
+`01`→`05` (kernel unchanged → `02`/`02b`/`02c`/`04`/`05`; `02c` needs a fresh rootfs, so `02` runs too), then in order: `serve-gate.sh` (GATE-PASS),
 `05b-boot-gate.sh` (BOOT-GATE: PASS on the booted artifact), dmesg census vs
 `docs/build/dmesg-baseline.md` (delta must be attributed), `upgrade-metal.sh` (stages the prior
 driver as the rollback dir automatically). Rollback = the GRUB fallback entry + the staged

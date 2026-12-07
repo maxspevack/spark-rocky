@@ -11,6 +11,22 @@ ships (`uname -r`).
 ## [Unreleased]
 
 ### Added
+- **Driver 620.85.02: the pin crosses from the 610 new-feature branch to the 620 LTS branch
+  (2026-12-06, #83).** 610 had shipped nothing since 2026-08-03. The crossing A/B priced 620.85.02
+  at 0.989× of 610.57.04 on the 0.8B lane and 595.112.13 at parity; the runbook's order named 595
+  first and the decision was 620, the newest branch and an LTS one. Built on the box, the metal
+  upgraded in place: doctor PASS, serve gate GATE-PASS on the generation-3 image, err/crit census
+  unchanged at 18, zero Xid — `receipts/driver-bump-620.85.02-2026-12-06.txt`. The released image
+  still carries 610.57.04; the image boot gate for this pin is owed until the box has a recovery
+  stick.
+- **64 KiB pages pass on 620.85.02 (2026-12-06, #65).** The runbook's step-4 reproducer, run at the
+  bump on a 64k test kernel: a 5 GiB allocation, the page at 4 GiB − 64 KiB, 45 and 90 GiB
+  allocations and a real vLLM serve with a 93.69 GiB KV cache, zero Xid. The same source with its
+  single-submap path compiled out faults at 4 GiB − 64 KiB, the July signature. NVIDIA
+  stopped splitting large DMA mappings in the 620 series (`nv-dma.c`, their Bug 6419127); the
+  header guard #1269 describes is unchanged and no longer used to split. Nothing ships 64k:
+  `DRIVER_64K_SAFE` and `PAGE_SIZE` are untouched, and admission is its own change. Same receipt;
+  `docs/build/platform-deltas.md` carries a dated status note.
 - **Serving generation 3: dgx-vllm mirror tag `2026120501` (adopted 2026-12-06, #102).** vLLM
   0.35.0rc1.dev58, FlashInfer 0.7.6, torch 2.14.0, triton 3.8.0, transformers 5.24.1; digest
   `sha256:a7d15d04…eda45`, pinned in `config/serving-images.env` with the gen-2 coordinates kept on
@@ -24,8 +40,10 @@ ships (`uname -r`).
   on the 610 branch (no release since 2026-08-03). Same box, kernel, serving image, recipe and
   matrix, driver the only variable: 595.112.13 (production branch) at median 0.998–1.001× of
   610.57.04, 620.85.02 (LTS branch) at 0.989×, against a noise floor of 0.2% between two 610 runs —
-  `receipts/reproduce-Qwen3.5-0.8B-driver-AB-610-vs-620-vs-595-2026-12-06.txt`. The #1269 guard is
-  unchanged on every candidate. This entry is the measurement; the pin move has its own entry.
+  `receipts/reproduce-Qwen3.5-0.8B-driver-AB-610-vs-620-vs-595-2026-12-06.txt`. The #1269 header
+  guard is unchanged on every candidate, which that receipt first read as "64k stays closed";
+  the reproducer disproved that for 620.85.02 the same day and the receipt is corrected. This
+  entry is the measurement; the pin move has its own entry.
 - **The GB10 fused-MoE config, retested on gen 3 (2026-12-06, #8).** At kernel level the shelf
   config is worth +2.2% geomean over the default on vLLM 0.35 / triton 3.8, under the +3% ship
   rule; a control leg on the August image reproduces +3.6% the same day, so the runtime moved, not
@@ -146,6 +164,23 @@ ships (`uname -r`).
   `BOOT-GATE: PASS`, no signature.
 
 ### Fixed
+- **`upgrade-metal.sh` died on a driver bump (found 2026-12-06, the first since the step was added
+  on 2026-08-06).** It regenerated the CDI spec before the reboot; `nvidia-ctk` needs NVML, and
+  NVML refuses while the loaded module is the previous driver. The run stopped after the
+  userspace swap and before the initramfs rebuild. The regen is now deferred until the loaded
+  module matches, the script prints the post-reboot command, and the doctor fails on a static CDI
+  spec that does not name the running driver. Proven on the box by rolling back to 610.57.04 and
+  letting the fixed script do the bump: UPGRADE-METAL-OK, doctor FAIL on that one line until the
+  regen, then PASS.
+- **The metal's driver-userspace rpm record went stale on every driver bump (#77).**
+  `upgrade-metal.sh` installed userspace with the `.run` and left the previous
+  `nvidia-driver-userspace` record in place; the metal carried a 610.43.03 record over 610.57.04
+  files from August to December 2026 while the doctor's "rpm-owned" check passed. The script now
+  lays 02c's rpm over the `.run` install (checked before anything is changed), and the doctor
+  compares the rpm's version with the running driver.
+- **`check-throttle.sh` dropped decimal GPU temperatures.** 620-series drivers report them
+  (`41.44`), and the summary printed `max temp=NAC`. The verdict was unaffected; it reads
+  slowdown and T.Limit. Suite test added.
 - **The CLK kernel build could not run from 2026-08-06 to 2026-12-06.** The 2026-08-06 change that
   fetches the CLK source as git objects never installed git in the build container, so `01` died at
   the fetch (`git: command not found`). No build ran in that window, so nothing shipped broken. `01`

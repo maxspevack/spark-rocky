@@ -138,6 +138,13 @@ The first boot was a one-shot trial, because the box had no recovery stick: `set
 would have returned to 6.18.42 on a power cycle with no console. GRUB cleared `next_entry` as
 designed, and the default moved to 6.18.66 only after the gates passed.
 
+## 6.18.66-clk, driver 610.57.04 → 620.85.02 gate (2026-12-06, kernel and Rocky 10.3 unchanged)
+
+Census **18** err/crit on 620.85.02, **identical** to 610.57.04's 18 on the same kernel the same day (EM
+cpu-capacity ×15, the NVDA8800 pair, one empty line). Doctor PASS, serve gate GATE-PASS on the
+generation-3 serving image, zero Xid, kdump armed. Record:
+`receipts/driver-bump-620.85.02-2026-12-06.txt`.
+
 ## Reboot messages (benign)
 
 `watchdog: watchdog0: watchdog did not stop!` on reboot (#49) — **kept deliberately, cosmetic.** `watchdog0`

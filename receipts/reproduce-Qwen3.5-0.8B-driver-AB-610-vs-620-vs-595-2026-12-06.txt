@@ -55,12 +55,13 @@ WHAT THE BRANCHES ARE (NVIDIA, read 2026-12-06)
   under XFree86/aarch64/. The newest 620 release in the data-center list is 620.70.10, published
   under tesla/ only. 620.70.10 was NOT measured.
 
-#1269 (the 64k DMA-submap defect): unchanged on every candidate
+#1269 (the 64k DMA-submap defect): the header guard is unchanged on every candidate
   kernel-open/common/inc/nv-linux.h, NV_DMA_SUBMAP_MAX_PAGES, read 2026-12-06 in 610.57.04,
   595.112.13, 620.70.10, 620.85.02 and 621.73.03: the same `- 512` guard under
-  CONFIG_ARM64_4K_PAGES and the same unaligned 64k arm. No candidate reopens 64k (#65).
-  The >=4 GiB reproducer on a 64k kernel (runbook Step 4) was not run here; it belongs to the
-  bump, not to the crossing A/B.
+  CONFIG_ARM64_4K_PAGES and the same unaligned 64k arm.
+  CORRECTED the same day: this section went on to say "No candidate reopens 64k (#65)". That
+  was inferred from the guard alone and is wrong for 620.85.02, which passes the >=4 GiB
+  reproducer on 64k: receipts/driver-bump-620.85.02-2026-12-06.txt.
 
 CONTROLLED
   Held constant: box (single GB10), Rocky 10.3, kernel 6.18.66-clk, PAGE SIZE 4k, serving image

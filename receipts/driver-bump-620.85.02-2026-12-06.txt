@@ -1,0 +1,102 @@
+DRIVER BUMP AND BRANCH CROSSING — open driver 610.57.04 (610 NFB) -> 620.85.02 (620 LTSB), #83
+Date: 2026-12-06 Pacific (2026-12-07 01:32-02:25 UTC). Box: single GB10, Rocky 10.3, kernel
+6.18.66-clk, 4k pages.
+
+WHY
+  The orphan tripwire fired on the 610 branch (one release, 2026-08-03). The crossing A/B
+  (runbook step 0) is receipts/reproduce-Qwen3.5-0.8B-driver-AB-610-vs-620-vs-595-2026-12-06.txt:
+  595.112.13 at 0.998-1.001x of 610.57.04, 620.85.02 at 0.989x. The runbook's candidate order
+  names 595 first. The decision, 2026-12-06, was 620 instead: the newest branch, which NVIDIA
+  lists as LTS (3 years; 595's production window is 1 year), at a measured 1.1% on that lane.
+
+PINS (config/versions.env, one diff)
+  DRIVER_VER=620.85.02 · DRIVER_BRANCH=620
+  DRIVER_SHA256=877d18c040c4a02246ef0a58df343dc606a3593adb9fc342bc49e6fd36f8bdf2
+  Two separate downloads from us.download.nvidia.com/XFree86/aarch64/620.85.02/ gave that hash
+  (one for the A/B, with the installer's --check; one by 02b through its own gate).
+  DRIVER_64K_SAFE and PAGE_SIZE were not touched.
+
+BUILD (on the box: 02 -> 02b -> 02c -> 04, kernel unchanged, exit 0)
+  kmod-nvidia-open-6.18.66_clk-620.85.02-1.aarch64.rpm   sha256 56d46258...11305379
+  nvidia-driver-userspace-620.85.02-1.aarch64.rpm        sha256 61cb21a3...55a1f451
+  Userspace rpm: 323 paths (298 at 610.57.04). Runbook step 2, the glvnd exclusion: the rpm
+  carries no vendor-neutral GL library; its one libGL path is the /usr/lib/libGL.so.1 symlink
+  the 610.57.04 rpm also carried. Among the additions: nvidia-pcc, the Vulkan SC ICD, libnvidia-fmdrv,
+  -imex, -tileiras and -vksc-core, and display-t264-dce firmware.
+  Image: IMAGE-VERIFY-OK, not flashed. The image boot gate (05b) is OWED: the box has no
+  recovery stick. That image predates the script fixes below; rebuild it before the gate.
+
+METAL UPGRADE, AND A DEFECT IN IT
+  scripts/upgrade-metal.sh died on its first driver bump since 2026-08-06: it regenerated the CDI
+  spec before the reboot, nvidia-ctk needs NVML, and NVML refuses while the loaded module is the
+  previous driver ("Driver/library version mismatch"). The run stopped after the userspace swap
+  and before the initramfs rebuild; by its dispatch a re-run would have refused ("nothing to
+  upgrade"). The remaining steps were done by hand and the box came up on 620.85.02.
+  Fixed in the same change: the regen is deferred until the loaded module matches, the doctor
+  fails on a static CDI spec that does not name the running driver, and the script now lays
+  02c's userspace rpm over the .run install so the rpm database stays true.
+  Proof of the fix, same day: rolled back to 610.57.04 from the staged rpms (rpm -V clean,
+  610.57.04 live), then ran the fixed script: UPGRADE-METAL-OK. After the reboot the doctor
+  failed on exactly one line (the CDI spec) until `nvidia-ctk cdi generate`, then passed.
+  Observed with nvidia-container-toolkit 1.20.2: its udev rule regenerates /run/cdi/nvidia.yaml
+  on every module load, and one `docker run --device nvidia.com/gpu=all` launch worked with the
+  static /etc/cdi spec still naming 610.57.04. The static spec is kept and gated regardless.
+
+GATES ON THE FINAL BOOT (6.18.66-clk, 4k, 620.85.02 from the fixed script)
+  Doctor: RESULT PASS, 28 checks. rpm -V clean on the kmod and userspace rpms.
+  Serve gate: GATE-PASS, recipe qwen3.5-0.8b-arena-2026120501 (serving generation 3), KV cache
+  extended to 93.05 GiB. An earlier 620.85.02 boot the same day: GATE-PASS, 92.85 GiB.
+  Kernel err/crit census: 18 lines, identical to 610.57.04's 18 on the same kernel the same day
+  (docs/build/dmesg-baseline.md). 0 Xid lines. kdump armed, nvidia-persistenced and chronyd
+  active. GRUB: two entries, default 0, byte-identical to the file before the bump.
+  Throughput on this driver: the A/B receipt above (104 cells, gen-2 image).
+
+RUNBOOK STEP 4 — THE >=4 GiB REPRODUCER ON 64 KiB PAGES: PASS
+  Test kernel: 6.18.39-clk64k (CLK ceb41d6e, 64 KiB pages, the July 2026 test kernel), booted
+  once through a temporary GRUB entry; 620.85.02 kernel-open built against its tree, the same
+  userspace. Reproducer: bigalloc2 from the #68 case file (cudaMalloc, every byte written in
+  1 GiB slices; "poke" touches one byte at an offset).
+    control, 4k (6.18.66-clk)      single 5 GiB                         PASS
+    64k, stock 620.85.02           single 5 GiB                         PASS
+                                   poke @ 0xffff0000 (4 GiB - 64 KiB)   PASS
+                                   poke @ 0xfffe0000                    PASS
+                                   single 45 GiB · single 90 GiB        PASS · PASS
+                                   chunked 90 GiB in 3 GiB chunks       PASS
+                                   managed 45 GiB                       PASS
+                                   serve gate, generation-3 image       GATE-PASS, KV cache 93.69 GiB
+                                   Xid lines for the whole boot         0
+  Negative control, its own boot: the same 620.85.02 source with one conftest line changed
+  (conftest.sh:5727, `sg_alloc_table_from_pages_segment();` -> `;`) so the driver compiles its
+  split-submap fallback; functions.h then carries
+  `#undef NV_SG_ALLOC_TABLE_FROM_PAGES_SEGMENT_PRESENT`.
+    64k, split-path build          single 5 GiB                         FAULT at offset_gib=3
+    NVRM: Xid 31 ... MMU Fault ... faulted @ 0xfffb_9fff0000. Fault is of type FAULT_PTE
+    ACCESS_TYPE_VIRT_WRITE  (base 0xfffaa0000000 + 0xffff0000: the page at 4 GiB - 64 KiB)
+  That is the signature recorded in July 2026 (docs/build/platform-deltas.md). One variable,
+  one day: the split is the defect and the stock driver no longer makes it.
+
+  WHERE THE FIX IS (source read 2026-12-06)
+  kernel-open/nvidia/nv-dma.c, nv_create_dma_map_scatterlist(): under
+  NV_SG_ALLOC_TABLE_FROM_PAGES_SEGMENT_PRESENT the mapping is one submap. conftest.sh: "letting
+  the RM DMA path use a single submap instead of splitting at NV_DMA_SUBMAP_MAX_PAGES (~4 GB)
+  boundaries ... See Bug 6419127 for the split-submap GMMU contiguity failure."
+  In NVIDIA/open-gpu-kernel-modules tags: present in 620.70.06, 620.73.04, 620.70.10, 620.85.02
+  and 621.73.03; absent in 580.196.11, 595.112.07, 595.112.13 and 610.57.04.
+  The header guard that open-gpu-kernel-modules#1269 is about (NV_DMA_SUBMAP_MAX_PAGES in
+  nv-linux.h) is unchanged; on a kernel with sg_alloc_table_from_pages_segment() (5.15 and
+  later) it is no longer used to split. Reading the guard alone is why the same-day A/B receipt
+  concluded no candidate reopened 64k. That conclusion is corrected there.
+
+  WHAT THIS DOES NOT SHOW
+  - 64k ran on the July test kernel, not on a 64k build of the pinned 6.18.66.
+  - Only 620.85.02 ran. The other tags are named from source alone.
+  - No throughput was measured on 64k. One box.
+  - Nothing ships 64k. DRIVER_64K_SAFE still lists 580.173.02 only and PAGE_SIZE is 4k;
+    admitting a driver is a separate change (docs/build/branch-transition.md, step 1).
+
+LEFT ON THE BOX
+  The 64k test kernel carries stock 620.85.02 modules and a matching initramfs, with no GRUB
+  entry. The control tree is /root/spark-rocky-64ktest/driver-610/NVIDIA-Linux-aarch64-
+  620.85.02-splitpath. Rollback kit: /root/driver-rollback-610.57.04/ (both 610.57.04 rpms, the
+  .ko set, the initramfs). Logs: /root/driver-620-bump/ and /root/64ktest/trials/20261207T01*,
+  20261207T02*.
