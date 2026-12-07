@@ -1,0 +1,106 @@
+DRIVER-BRANCH CROSSING A/B — open driver 610.57.04 (NFB) vs 620.85.02 (LTSB) vs 595.112.13 (PB), 4k
+=====================================================================================================
+Question: what does it cost to leave the 610 branch for a supported one?
+Motivation: 610 is a New Feature Branch (no support commitment) and has shipped nothing since
+2026-08-03. On 2026-12-06 the drift sensor's orphan tripwire fired (124 days, sibling branches
+releasing). This is Step 0 of docs/build/branch-transition.md (#83): the crossing A/B, measured
+once, before any pin moves. No pin has moved.
+
+VERDICT: 595.112.13 crosses at parity. 620.85.02 crosses about 1% slower.
+
+                              median   decode (n=28)   prefill (n=76)   cells >5% slower / faster
+  595.112.13 / 610 (A1)       0.998       0.999            0.997               8 / 9
+  595.112.13 / 610 (A2)       1.001       0.999            1.001              12 / 9
+  620.85.02  / 610 (A1)       0.989       0.992            0.987               7 / 8
+  620.85.02  / 610 (A2)       0.989       0.993            0.988              12 / 8
+  610 repeat (A2 / A1)        0.998       1.000            0.997               9 / 9
+
+  A1 and A2 are the same driver, 610.57.04, measured before and after the candidate legs (two
+  driver swaps and an rpm restore lie between them). Their medians agree to 0.2%: that is the
+  noise floor. 595 sits inside it. 620 sits 1.1% below both baseline runs, and the deficit is
+  broad, not a tail: 74 of 104 cells are below BOTH baseline runs and 10 are above both
+  (595: 39 below both, 30 above both).
+
+  Single cells prove nothing on this matrix. Between the two baseline runs 18 cells moved more
+  than 5% (0.838 to 1.684), pp2048 (c1) among them at 0.912.
+
+HEADLINE CELLS (t/s; ratio to A1)
+  cell           610 (A1)     620.85.02  ratio    595.112.13  ratio     610 (A2)  ratio
+  tg128 (c1)       124.22       123.18   0.992      123.86    0.997      124.40   1.001
+  tg128 (c2)       257.02       253.68   0.987      247.77    0.964*     256.54   0.998
+  tg128 (c5)       291.25       287.55   0.987      289.98    0.996      291.62   1.001
+  tg128 (c10)      360.49       356.56   0.989      359.25    0.997      354.30   0.983
+  pp2048 (c1)    22612.19     20966.39   0.927    21517.45    0.952    20622.88   0.912
+  * a noisy cell: std 10.37 t/s on the 595 leg against 0.06 on A1.
+
+WORST AND BEST CELLS (ratio to A1)
+  620.85.02   worst: ctx_pp @ d32768 (c5) 0.870 · pp2048 @ d4096 (c1) 0.900 · ctx_pp @ d16384 (c5) 0.906
+              best:  pp2048 @ d4096 (c5) 1.503 · pp2048 @ d65535 (c5) 1.229 · ctx_pp @ d4096 (c5) 1.210
+  595.112.13  worst: ctx_pp @ d32768 (c5) 0.908 · ctx_tg @ d100000 (c2) 0.916 · ctx_tg @ d100000 (c5) 0.919
+              best:  pp2048 @ d32768 (c5) 1.528 · pp2048 @ d4096 (c5) 1.227 · ctx_pp @ d4096 (c5) 1.151
+  610 (A2)    worst: ctx_tg @ d4096 (c2) 0.838 · ctx_tg @ d8192 (c2) 0.855 · pp2048 (c1) 0.912
+              best:  pp2048 @ d4096 (c5) 1.684 · pp2048 @ d65535 (c5) 1.506 · ctx_pp @ d4096 (c5) 1.503
+  The baseline repeat has wider tails than either candidate.
+
+WHAT THE BRANCHES ARE (NVIDIA, read 2026-12-06)
+  docs.nvidia.com/datacenter/tesla/drivers/releases.json:
+    610  new feature branch   one release: 610.57.04, 2026-08-03
+    595  production branch    595.58.03 (2026-03-24) through 595.112.13 (2026-11-23)
+    620  lts branch           620.70.06 (2026-11-04), 620.70.10 (2026-11-23)
+  docs.nvidia.com/datacenter/tesla/drivers/driver-lifecycle.html, "Length of support":
+    New Feature Branch N/A · Production Branch 1 year · Long Term Support Branch 3 years.
+  Counted from each branch's first listed release, the 595 window ends about 2027-03 and the
+  620 window about 2029-11. The same page says the cadence "can change at NVIDIA's discretion".
+  620.85.02 is the open-gpu-kernel-modules release of 2026-12-02; its aarch64 .run is published
+  under XFree86/aarch64/. The newest 620 release in the data-center list is 620.70.10, published
+  under tesla/ only. 620.70.10 was NOT measured.
+
+#1269 (the 64k DMA-submap defect): unchanged on every candidate
+  kernel-open/common/inc/nv-linux.h, NV_DMA_SUBMAP_MAX_PAGES, read 2026-12-06 in 610.57.04,
+  595.112.13, 620.70.10, 620.85.02 and 621.73.03: the same `- 512` guard under
+  CONFIG_ARM64_4K_PAGES and the same unaligned 64k arm. No candidate reopens 64k (#65).
+  The >=4 GiB reproducer on a 64k kernel (runbook Step 4) was not run here; it belongs to the
+  bump, not to the crossing A/B.
+
+CONTROLLED
+  Held constant: box (single GB10), Rocky 10.3, kernel 6.18.66-clk, PAGE SIZE 4k, serving image
+  (dgx-vllm mirror tag 2026072302, digest sha256:200979f3...a446ef checked before every leg),
+  recipe (qwen3.5-0.8b-arena-2026072302 via run-recipe.sh --solo), benchmark script
+  (scripts/run-benchmark-matrix.sh, llama-benchy 0.3.8), model (Qwen/Qwen3.5-0.8B), 104 cells
+  every leg, a reboot to a clean pool before every leg, page cache dropped before the serve.
+  Changed: the open driver only (kmods, matching userspace, GSP firmware in the initramfs).
+  Candidate modules built from NVIDIA's .run against the same 6.18.66-clk tree in a Rocky 10
+  container, vermagic and version verified; the installer's embedded --check passed:
+    877d18c040c4a02246ef0a58df343dc606a3593adb9fc342bc49e6fd36f8bdf2  NVIDIA-Linux-aarch64-620.85.02.run
+    4e838b1796db0e453185bbf17f0d2a733b4753fef624a6cd1e75b67387d6be33  NVIDIA-Linux-aarch64-595.112.13.run
+  Userspace installed with --no-kernel-modules --no-install-libglvnd, before dracut.
+  Every boot into a candidate was a GRUB one-shot with the 6.18.42 entry as the default.
+  Every leg: live driver confirmed in /proc/driver/nvidia/version and by nvidia-smi, CDI spec
+  regenerated, nvidia-persistenced active, 0 Xid lines after the matrix.
+  KV cache available: 89.49 GiB (610 A1), 92.59 (620), 92.77 (595), 89.24 (610 A2). Both
+  candidates leave about 3 GiB more to the serve than 610 does.
+  CUDA UMD version reported by nvidia-smi: 13.3 on 610, 13.5 on 620.
+  Restored from the vended rpms before A2: both rpm -V CLEAN, doctor PASS, 610.57.04 live.
+
+THERMAL
+  THROTTLE-CHECK CLEAN on all four legs; thermal_slowdown never left "ok". GPU max 82-83C and
+  mean 70C on every leg (templog means 69.9 / 70.2 / 70.5 / 69.7). The check warned
+  near-throttle on both 610 legs and the 620 leg (T.Limit headroom 4-5C).
+  Two harness blind spots found here: on 595.112.13 nvidia-smi reports no T.Limit, so the
+  headroom half of the check had nothing to read on that leg; on 620.85.02 it reports the
+  temperature with decimals, and the check's summary line printed "max temp=NAC".
+
+HONEST LIMIT
+  One model (Qwen3.5-0.8B), one matrix, one run per candidate. The 620 deficit is 1.1% on one
+  run against two baselines; a second 620 run was not made. Nothing here covers the 35B or
+  Nemotron lanes, or stability over days: 610.57.04 has run this box since August 2026, and
+  each candidate has run one 27-minute matrix.
+  The baseline reproduces the gen-2 receipt of 2026-07-24 (610.43.03, 6.18.39-clk, Rocky 10.2)
+  at median 1.004x: the box measures today what it measured in July.
+
+Raw: receipts/qwen3.5-0.8b-matrix-610.57.04-4k-2026-12-06-A1.csv
+     receipts/qwen3.5-0.8b-matrix-610.57.04-4k-2026-12-06-A2.csv
+     receipts/qwen3.5-0.8b-matrix-620.85.02-4k-2026-12-06.csv
+     receipts/qwen3.5-0.8b-matrix-595.112.13-4k-2026-12-06.csv
+Precedent: receipts/reproduce-Qwen3.5-0.8B-driver-AB-580-vs-610-2026-07-31.txt (580 at 0.896).
+Issues: #83 (branch posture), #102 (the drift report that fired), #65 (64k restoration)
